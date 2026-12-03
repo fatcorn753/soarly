@@ -55,8 +55,10 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
     private val breakAt: Float = if (cableBreaks && !demo && !world.def.free && world.def.id >= 3 && rng.nextFloat() < 0.12f) 2.5f + 6f * rng.nextFloat() else -1f
 
     // 軌跡(世界座標)。0.12 秒ごとに 1 点。
-    val trailX = FloatArray(60)
-    val trailY = FloatArray(60)
+    val trailX = FloatArray(90)
+    val trailY = FloatArray(90)
+    val trailH = FloatArray(90)   // その時の機首方位
+    val trailB = FloatArray(90)   // その時のバンク
     var trailN = 0
     private var trailAcc = 0f
 
@@ -177,8 +179,9 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
             if (trailN < trailX.size) trailN++
             for (i in trailN - 1 downTo 1) {
                 trailX[i] = trailX[i - 1]; trailY[i] = trailY[i - 1]
+                trailH[i] = trailH[i - 1]; trailB[i] = trailB[i - 1]
             }
-            trailX[0] = x; trailY[0] = y
+            trailX[0] = x; trailY[0] = y; trailH[0] = heading; trailB[0] = bank
         }
 
         // コイン

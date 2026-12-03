@@ -131,6 +131,34 @@ fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a.coerceIn(0, 255) shl 24
 
 const val TILE = 48f
 
+/**
+ * 斜め上から見た箱。上面を (0.3h, -h) だけずらして、前面と右側面を見せる。
+ * cx,baseY は底面の中心(画面座標)。shadow が true なら右下へ影を落とす。
+ */
+fun cube(cv: Canvas, g: Gfx, cx: Float, baseY: Float, hw: Float, hd: Float, h: Float, top: Int, front: Int, side: Int, alpha: Int, shadow: Boolean) {
+    val p = g.p
+    val x0 = cx - hw
+    val x1 = cx + hw
+    val yb = baseY + hd
+    val yt = baseY - hd
+    val dx = 0.3f * h
+    val dy = -h
+    if (shadow) {
+        g.fill(0x30000000)
+        g.path.reset()
+        g.path.moveTo(x0, yb); g.path.lineTo(x1, yb); g.path.lineTo(x1 + h * 0.9f, yb + h * 0.4f); g.path.lineTo(x0 + h * 0.9f, yb + h * 0.4f); g.path.close()
+        cv.drawPath(g.path, p)
+    }
+    fun face(c: Int, x0a: Float, y0a: Float, x1a: Float, y1a: Float, x2a: Float, y2a: Float, x3a: Float, y3a: Float) {
+        g.fill(if (alpha >= 255) c else withAlpha(c, alpha))
+        g.path.reset(); g.path.moveTo(x0a, y0a); g.path.lineTo(x1a, y1a); g.path.lineTo(x2a, y2a); g.path.lineTo(x3a, y3a); g.path.close()
+        cv.drawPath(g.path, p)
+    }
+    face(front, x0, yb, x1, yb, x1 + dx, yb + dy, x0 + dx, yb + dy)
+    face(side, x1, yb, x1, yt, x1 + dx, yt + dy, x1 + dx, yb + dy)
+    face(top, x0 + dx, yb + dy, x1 + dx, yb + dy, x1 + dx, yt + dy, x0 + dx, yt + dy)
+}
+
 /** 世界(地形・気流・コイン・発着場)を描く。camX/camY は画面上の (sx0, sy0) に対応する世界座標。 */
 fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Float, camY: Float, sx0: Float, sy0: Float, ppm: Float, W: Float, H: Float, time: Float, d: Float) {
     val def = world.def
@@ -182,7 +210,7 @@ fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Floa
             1 -> if (chk) th.sand else mul(th.sand, 0.95f)
             else -> if (chk) th.groundA else th.groundB
         }
-        if (kind != 2) col = mul(col, (1f + (gx + gy) * 0.9f).coerceIn(0.74f, 1.22f))
+        if (kind != 2) col = mul(col, (1f + (gx + gy) * 1.6f).coerceIn(0.64f, 1.3f))
         g.fill(col)
         cv.drawRect(sx, sy, sx + ts + 1f, sy + ts + 1f, p)
         if (kind != 2 && def.amp > 60f) {
@@ -195,37 +223,40 @@ fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Floa
         if (kind == 0 || kind == 3) {
             val h1 = Noise.hash(i, j, def.seed + 77)
             val cx = sx + ts * (0.25f + 0.5f * Noise.hash(i, j, 5))
-            val cy = sy + ts * (0.3f + 0.45f * Noise.hash(i, j, 6))
+            val cy = sy + ts * (0.45f + 0.4f * Noise.hash(i, j, 6))
             if (kind == 0) {
                 val fN = Noise.fbm(wx / 500f, wy / 500f, def.seed + 3, 2)
                 val dens = def.trees * (0.2f + 1.6f * fN * fN * 1.6f)
                 if (h1 < dens) {
-                    val r = ts * 0.3f
-                    g.fill(0x30000000)
-                    rfOval(cv, g, cx + r * 0.4f, cy + r * 0.9f, r * 0.9f, r * 0.45f)
-                    path.reset()
-                    path.moveTo(cx, cy - r * 1.35f); path.lineTo(cx - r * 0.9f, cy + r * 0.65f); path.lineTo(cx + r * 0.9f, cy + r * 0.65f); path.close()
-                    g.fill(treeCol); cv.drawPath(path, p)
-                    path.reset()
-                    path.moveTo(cx, cy - r * 1.35f); path.lineTo(cx + r * 0.9f, cy + r * 0.65f); path.lineTo(cx, cy + r * 0.65f); path.close()
-                    g.fill(treeLight); cv.drawPath(path, p)
+                    // 木: 2 段の箱。下が太く、上が細い。
+                    val r = ts * 0.26f
+                    val tall = 0.9f + 0.6f * Noise.hash(i, j, 8)
+                    val h1c = r * 0.62f * tall
+                    cube(cv, g, cx, cy, r * 1.0f, r * 0.75f, h1c, treeLight, treeCol, mul(treeCol, 0.72f), 255, true)
+                    cube(cv, g, cx + 0.3f * h1c, cy - h1c, r * 0.62f, r * 0.46f, h1c * 0.85f, mul(treeLight, 1.08f), mul(treeCol, 0.95f), mul(treeCol, 0.8f), 255, false)
                 } else if (th.buildings && h1 > 0.965f) {
                     val r = ts * 0.2f
-                    g.fill(0xFFC8573C.toInt()); cv.drawRect(cx - r, cy - r, cx + r, cy + r, p)
-                    g.fill(0xFF9E3F2B.toInt()); cv.drawRect(cx, cy - r, cx + r, cy + r, p)
+                    cube(cv, g, cx, cy, r, r * 0.8f, r * 1.1f, 0xFFD9573C.toInt(), 0xFFEBDCC0.toInt(), 0xFFC9B79A.toInt(), 255, true)
                 } else if (h1 > 0.93f) {
-                    val r = ts * 0.16f
-                    g.fill(0xFF8A8F8C.toInt()); cv.drawRect(cx - r, cy - r * 0.8f, cx + r, cy + r * 0.8f, p)
-                    g.fill(0xFF6D736F.toInt()); cv.drawRect(cx, cy - r * 0.8f, cx + r, cy + r * 0.8f, p)
+                    val r = ts * 0.15f
+                    cube(cv, g, cx, cy, r, r * 0.7f, r * 0.55f, 0xFFA7ACA9.toInt(), 0xFF8A8F8C.toInt(), 0xFF6D736F.toInt(), 255, true)
                 } else if (h1 > 0.8f) {
                     g.fill(if (h1 > 0.9f) 0xFFFFE15A.toInt() else 0xFFF59BC0.toInt())
                     cv.drawCircle(cx, cy, 2f * d, p)
                     cv.drawCircle(cx + 6f * d, cy + 3f * d, 1.8f * d, p)
                 }
             } else if (h1 < 0.18f) {
-                val r = ts * 0.15f
-                g.fill(mul(th.rock, 0.7f)); cv.drawRect(cx - r, cy - r, cx + r, cy + r, p)
+                val r = ts * 0.14f
+                cube(cv, g, cx, cy, r, r * 0.7f, r * 0.8f, mul(th.rock, 1.0f), mul(th.rock, 0.78f), mul(th.rock, 0.6f), 255, true)
             }
+        }
+        if (kind == 2 && Noise.hash(i, j, 12) < 0.12f) {
+            // 水面のきらめき
+            val ph = (time * 0.6f + Noise.hash(i, j, 13) * 6.28f)
+            g.stroke(withAlpha(0xFFFFFF, (90 + 70 * sin(ph)).toInt()), 1.6f * d)
+            val lx = sx + ts * 0.3f
+            val ly = sy + ts * (0.35f + 0.3f * Noise.hash(i, j, 14))
+            cv.drawLine(lx, ly, lx + ts * 0.35f, ly, p)
         }
     }
 
@@ -336,14 +367,21 @@ fun drawClouds(cv: Canvas, g: Gfx, world: World, camX: Float, camY: Float, gx: F
             val rr = t.r * ppm * 0.55f * t.env
             if (px + rr * 2 < 0 || px - rr * 2 > W || py + rr * 2 < 0 || py - rr * 2 > H) continue
             val a = ((t.env - 0.3f) / 0.7f).coerceIn(0f, 1f)
-            for (k in 0 until 7) {
+            // 積雲: 立方体を積んだ雲。高いところにあるので、上へずらして描く。
+            val lift = 46f * d
+            val al = (235 * a).toInt()
+            val n = 8
+            val order = IntArray(n) { it }
+            val ys = FloatArray(n)
+            for (k in 0 until n) ys[k] = py + sin(Noise.hash(k, (t.x / 9f).toInt(), 51) * 6.28f) * rr * 0.55f
+            for (k in 0 until n - 1) for (m in k + 1 until n) if (ys[order[m]] < ys[order[k]]) { val tmp = order[k]; order[k] = order[m]; order[m] = tmp }
+            for (k in order) {
                 val ang = Noise.hash(k, (t.x / 9f).toInt(), 51) * 6.28f
-                val rd = rr * 0.7f * Noise.hash(k, (t.y / 9f).toInt(), 52)
-                val cx = px + cos(ang) * rd
-                val cy = py + sin(ang) * rd
-                val pr = rr * (0.45f + 0.35f * Noise.hash(k, 3, 53))
-                g.fill(withAlpha(0x7C8AA0, (70 * a).toInt())); cv.drawCircle(cx + pr * 0.15f, cy + pr * 0.3f, pr, g.p)
-                g.fill(withAlpha(0xFFFFFF, (190 * a).toInt())); cv.drawCircle(cx, cy, pr * 0.92f, g.p)
+                val rd = rr * 0.75f * Noise.hash(k, (t.y / 9f).toInt(), 52)
+                val cxk = px + cos(ang) * rd
+                val cyk = py + sin(ang) * rr * 0.55f * Noise.hash(k, (t.y / 9f).toInt(), 52) - lift
+                val sz = rr * (0.32f + 0.22f * Noise.hash(k, 3, 53))
+                cube(cv, g, cxk, cyk, sz, sz * 0.7f, sz * (0.9f + 0.5f * Noise.hash(k, 4, 53)), 0xFFFFFFFF.toInt(), 0xFFE7EDF6.toInt(), 0xFFC4CFDF.toInt(), al, false)
             }
         }
     }
@@ -435,6 +473,13 @@ fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank
         g.path.moveTo(xa, ya - chord); g.path.lineTo(xb, yb - chord * 0.7f); g.path.lineTo(xb, yb + chord * 0.7f); g.path.lineTo(xa, ya + chord); g.path.close()
         // 下がった翼は暗く、上がった翼は明るく。
         val side = if (xa + xb < 0f) -1f else 1f
+        if (!shadow) {
+            // 翼の厚み: 画面の下方向へずらした暗い縁
+            val e = 2.2f * sc
+            cv.save(); cv.translate(e * sin(headingRad), e * cos(headingRad))
+            g.fill(mul(col, 0.5f)); cv.drawPath(g.path, p)
+            cv.restore()
+        }
         g.fill(if (shadow) sh else mul(col, (1f - side * 0.55f * sin(bank)).coerceIn(0.6f, 1.35f)))
         cv.drawPath(g.path, p)
     }
@@ -521,13 +566,23 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
     val gy = lay.gy
     drawWorld(cv, g, world, sim.collected, sim.x, sim.y, gx, gy, ppm, W, H, sim.t, d)
 
-    // 軌跡
-    if (sim.trailN > 1) {
-        for (i in 0 until sim.trailN - 1) {
-            val a = (150f * (1f - i / sim.trailN.toFloat())).toInt()
-            g.stroke(withAlpha(0xFFFFFFFF.toInt(), a), 2f * d)
-            cv.drawLine(gx + (sim.trailX[i] - sim.x) * ppm, gy + (sim.trailY[i] - sim.y) * ppm,
-                gx + (sim.trailX[i + 1] - sim.x) * ppm, gy + (sim.trailY[i + 1] - sim.y) * ppm, p)
+    // 軌跡: 両翼端から伸びる 2 本のなめらかな帯。旋回すると輪が残る。
+    if (sim.trailN > 2) {
+        val n = sim.trailN
+        for (sgn in intArrayOf(-1, 1)) {
+            for (i in 0 until n - 1) {
+                val f = i / n.toFloat()
+                val hd = sim.trailH[i]
+                val tipSpan = 36f * d * 1.55f * sim.glider.span * (0.3f + 0.7f * cos(sim.trailB[i]))
+                val tx = gx + (sim.trailX[i] - sim.x) * ppm + sgn * tipSpan * cos(hd)
+                val ty = gy + (sim.trailY[i] - sim.y) * ppm + sgn * tipSpan * sin(hd)
+                val hd2 = sim.trailH[i + 1]
+                val tipSpan2 = 36f * d * 1.55f * sim.glider.span * (0.3f + 0.7f * cos(sim.trailB[i + 1]))
+                val ux = gx + (sim.trailX[i + 1] - sim.x) * ppm + sgn * tipSpan2 * cos(hd2)
+                val uy = gy + (sim.trailY[i + 1] - sim.y) * ppm + sgn * tipSpan2 * sin(hd2)
+                g.stroke(withAlpha(0xFFFFFFFF.toInt(), (170f * (1f - f) * (1f - f)).toInt()), (3.2f * (1f - f) + 0.6f) * d)
+                cv.drawLine(tx, ty, ux, uy, p)
+            }
         }
     }
     // ウィンチのワイヤー: 車のドラムから機体まで。離脱後は少しのあいだ垂れて消える。
