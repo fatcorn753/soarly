@@ -250,6 +250,17 @@ fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Floa
                 cube(cv, g, cx, cy, r, r * 0.7f, r * 0.8f, mul(th.rock, 1.0f), mul(th.rock, 0.78f), mul(th.rock, 0.6f), 255, true)
             }
         }
+        if (kind == 1) {
+            // 岸辺の白い泡
+            val ph = time * 2.2f + (i + j) * 0.7f
+            val wave = sin(ph)
+            val off = (1.3f + 0.3f * wave) * d
+            g.stroke(withAlpha(0xFFFFFF, (120 + 30 * wave).toInt()), 2f * d)
+            if (world.isWater(world.elev(wx - TILE, wy)) != water) cv.drawLine(sx + off, sy, sx + off, sy + ts, p)
+            if (world.isWater(world.elev(wx + TILE, wy)) != water) cv.drawLine(sx + ts - off, sy, sx + ts - off, sy + ts, p)
+            if (world.isWater(world.elev(wx, wy - TILE)) != water) cv.drawLine(sx, sy + off, sx + ts, sy + off, p)
+            if (world.isWater(world.elev(wx, wy + TILE)) != water) cv.drawLine(sx, sy + ts - off, sx + ts, sy + ts - off, p)
+        }
         if (kind == 2 && Noise.hash(i, j, 12) < 0.12f) {
             // 水面のきらめき
             val ph = (time * 0.6f + Noise.hash(i, j, 13) * 6.28f)
@@ -633,8 +644,9 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
     }
     // 影と機体
     val agl = sim.agl
-    val off = min(agl * 0.06f, 26f) * d
-    drawGlider(cv, g, gx + off, gy + off * 1.2f, sim.heading, sim.bank, d * 1.55f, 0, shadow = true, spec = sim.glider, brake = sim.brakeAmt)
+    val off = min(agl * 0.12f, 70f) * d
+    val shS = d * 1.55f * lerp(1f, 0.72f, clamp01(agl / 500f))
+    drawGlider(cv, g, gx + off * 0.9f, gy + off * 0.45f, sim.heading, sim.bank, shS, 0, shadow = true, spec = sim.glider, brake = sim.brakeAmt)
     drawGlider(cv, g, gx, gy, sim.heading, sim.bank, d * 1.55f, sim.glider.color, spec = sim.glider, brake = sim.brakeAmt)
 
     drawClouds(cv, g, world, sim.x, sim.y, gx, gy, ppm, W, H, sim.t, d)
