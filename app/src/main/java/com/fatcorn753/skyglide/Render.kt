@@ -471,16 +471,18 @@ private fun drawWinchTruck(cv: Canvas, g: Gfx, cx: Float, cy: Float, ppm: Float)
     g.fill(0xFFFFA52E.toInt()); cv.drawCircle(cx, cy - len * 0.22f, w * 0.1f, g.p)
 }
 
-fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank: Float, sc: Float, color: Int, shadow: Boolean = false, spec: GliderSpec = GLIDERS[0], brake: Float = 0f) {
+fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank: Float, sc: Float, color: Int, shadow: Boolean = false, shadowA: Int = 0x30, spec: GliderSpec = GLIDERS[0], brake: Float = 0f) {
     cv.save()
     cv.translate(cx, cy)
     cv.rotate(Math.toDegrees(headingRad.toDouble()).toFloat())
     val p = g.p
-    val span = 36f * sc * spec.span * (0.3f + 0.7f * cos(bank))
-    val tilt = sin(bank) * 11f * sc
+    // 真上から見た投影: 翼幅も水平尾翼も同じ cos で縮む(深いバンクで潰れすぎないよう下限を置く)
+    val fs = cos(bank).coerceAtLeast(0.45f)
+    val span = 36f * sc * spec.span * fs
+    val tilt = 0f
     val wingC = if (shadow) 0x00000000 else 0xFFE6EAEE.toInt()
     val wingT = if (shadow) 0 else color
-    val sh = if (shadow) 0x30000000 else 0
+    val sh = if (shadow) (shadowA shl 24) else 0
     fun wing(xa: Float, xb: Float, ya: Float, yb: Float, chord: Float, col: Int) {
         g.path.reset()
         g.path.moveTo(xa, ya - chord); g.path.lineTo(xb, yb - chord * 0.7f); g.path.lineTo(xb, yb + chord * 0.7f); g.path.lineTo(xa, ya + chord); g.path.close()
@@ -495,6 +497,12 @@ fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank
         }
         g.fill(if (shadow) sh else mul(col, (1f - side * 0.55f * sin(bank)).coerceIn(0.6f, 1.35f)))
         cv.drawPath(g.path, p)
+        if (!shadow) {
+            // 前縁のハイライトと後縁の暗い帯で、翼に厚みと丸みを出す
+            val lw = max(0.8f, sc * 0.9f)
+            g.stroke(0x55FFFFFF, lw); cv.drawLine(xa, ya - chord, xb, yb - chord * 0.7f, p)
+            g.stroke(0x33000000, lw * 1.4f); cv.drawLine(xa, ya + chord * 0.85f, xb, yb + chord * 0.6f, p)
+        }
     }
     // 翼(左右) 内側はグレー、先端は機体色。バンク側の翼は少し下がって見える。
     val chord = 4.6f * sc * spec.chord
@@ -546,6 +554,13 @@ fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank
     g.rf.set(-pod * spec.boom * sc, 3f * sc, pod * spec.boom * sc, tailL)
     cv.drawRoundRect(g.rf, 1.2f * sc, 1.2f * sc, p)
     if (!shadow) {
+        // 円柱の陰影: 光が当たる側(バンクで変わる)を明るく、反対側を暗く
+        val lx = pod * sc * (0.45f - 0.3f * sin(bank))
+        g.fill(0x40FFFFFF); g.rf.set(lx - 0.5f * sc, noseL + 2f * sc, lx + 0.5f * sc, 5f * sc); cv.drawRoundRect(g.rf, sc, sc, p)
+        g.fill(0x30000000); g.rf.set(-pod * sc, noseL + 2f * sc, -pod * sc + 0.7f * sc, 5f * sc); cv.drawRect(g.rf, p)
+        cv.drawRect(pod * sc - 0.7f * sc, noseL + 2f * sc, pod * sc, 5f * sc, p)
+    }
+    if (!shadow) {
         g.fill(0xFF2A3350.toInt())
         val cl = if (spec.seats == 2) -1f else -5f
         // キャノピーは翼面より上にあるので、傾けると傾けた側へずれて、少し細く見える
@@ -553,11 +568,12 @@ fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank
         val cw = pod * 1.08f * sc * (0.75f + 0.25f * cos(bank))
         g.rf.set(cs - cw, -13f * sc, cs + cw, cl * sc)
         cv.drawOval(g.rf, p)
+        g.fill(0x66FFFFFF.toInt()); g.rf.set(cs - cw * 0.55f, -12.2f * sc, cs - cw * 0.05f, (-12.2f + (cl + 12.2f) * 0.45f) * sc); cv.drawOval(g.rf, p)
     }
     // 尾翼: 垂直尾翼は傾けた側へ倒れて見え、水平尾翼は翼と同じく細くなる(T 尾翼は垂直尾翼の先に乗る)
     val tb = 22f * sc * spec.body
     val sb = sin(bank)
-    val cbk = 0.3f + 0.7f * cos(bank)
+    val cbk = fs
     val fx = sb * 7f * sc
     val finCol = if (shadow) sh else 0xFFC4CAD0.toInt()
     val tailCol = if (shadow) sh else 0xFFD5DADF.toInt()
@@ -611,11 +627,11 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
             for (i in 0 until n - 1) {
                 val f = i / n.toFloat()
                 val hd = sim.trailH[i]
-                val tipSpan = 36f * d * 1.55f * sim.glider.span * (0.3f + 0.7f * cos(sim.trailB[i]))
+                val tipSpan = 36f * d * 1.55f * sim.glider.span * cos(sim.trailB[i]).coerceAtLeast(0.45f)
                 val tx = gx + (sim.trailX[i] - sim.x) * ppm + sgn * tipSpan * cos(hd)
                 val ty = gy + (sim.trailY[i] - sim.y) * ppm + sgn * tipSpan * sin(hd)
                 val hd2 = sim.trailH[i + 1]
-                val tipSpan2 = 36f * d * 1.55f * sim.glider.span * (0.3f + 0.7f * cos(sim.trailB[i + 1]))
+                val tipSpan2 = 36f * d * 1.55f * sim.glider.span * cos(sim.trailB[i + 1]).coerceAtLeast(0.45f)
                 val ux = gx + (sim.trailX[i + 1] - sim.x) * ppm + sgn * tipSpan2 * cos(hd2)
                 val uy = gy + (sim.trailY[i + 1] - sim.y) * ppm + sgn * tipSpan2 * sin(hd2)
                 g.stroke(withAlpha(0xFFFFFFFF.toInt(), (170f * (1f - f) * (1f - f)).toInt()), (3.2f * (1f - f) + 0.6f) * d)
@@ -648,10 +664,14 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
     }
     // 影と機体
     val agl = sim.agl
-    val off = min(agl * 0.12f, 70f) * d
-    val shS = d * 1.55f * lerp(1f, 0.72f, clamp01(agl / 500f))
-    drawGlider(cv, g, gx + off * 0.9f, gy + off * 0.45f, sim.heading, sim.bank, shS, 0, shadow = true, spec = sim.glider, brake = sim.brakeAmt)
-    drawGlider(cv, g, gx, gy, sim.heading, sim.bank, d * 1.55f, sim.glider.color, spec = sim.glider, brake = sim.brakeAmt)
+    val hf = smooth(0f, 600f, agl)
+    val off = min(agl * 0.2f, 110f) * d
+    val shS = d * 1.55f * lerp(1.02f, 0.62f, hf)
+    val shA = lerp(0x48.toFloat(), 0x1A.toFloat(), hf).toInt()
+    // 機体も高いほど少し小さく見える(地面から浮いて見える)
+    val gS = d * 1.55f * lerp(1.06f, 0.92f, hf)
+    drawGlider(cv, g, gx + off * 0.9f, gy + off * 0.45f, sim.heading, sim.bank, shS, 0, shadow = true, shadowA = shA, spec = sim.glider, brake = sim.brakeAmt)
+    drawGlider(cv, g, gx, gy, sim.heading, sim.bank, gS, sim.glider.color, spec = sim.glider, brake = sim.brakeAmt)
 
     // 風切り線: 地面より手前にある空気の筋。速いほど長く濃く、機体の近くでは薄れる。
     if (sim.phase == Phase.FLY) {
