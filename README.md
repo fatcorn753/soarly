@@ -2,6 +2,12 @@
 
 上昇気流をつかんで飛ぶ、のんびりグライダーゲーム(Android)。個人制作・友人向け配布。
 
+<p align="center">
+  <img src="docs/screenshots/title.jpg" width="220" alt="タイトル画面">
+  <img src="docs/screenshots/flight.jpg" width="220" alt="飛行中: 湖の上で上昇気流と積雲を見つける">
+  <img src="docs/screenshots/hangar.jpg" width="220" alt="格納庫: 実在グライダー 6 機">
+</p>
+
 - 草原〜雪のアルプスまで 9 ステージ、フリーフライト、実在グライダー 6 機(SGS 2-33、ASK 13、ASK 21、Discus 2、ASG 29、Eta)の格納庫。性能値はおおよその公表値
 - 離陸はウィンチ曳航。ピッチで曳航速度を保ち、好きな高さで「離脱」を押す。速すぎる・遅すぎるとワイヤーが外れ、ステージ 3 以降はまれに索切れも起きる
 - 上昇気流は風下へ流れ、寿命で消えて別の場所に生まれ直す。上には積雲ができる
