@@ -48,36 +48,39 @@ fun smooth(a: Float, b: Float, v: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-/** 機体。glide/turn/speed は格納庫の 0..1 ステータス。 */
+/** 実在のグライダーをモデルにした機体。数値は公表値のおおよそ(ゲーム用に丸めている)。 */
 data class GliderSpec(
     val id: Int,
-    val ja: String,
-    val en: String,
-    val glide: Float,
-    val turn: Float,
-    val speed: Float,
+    val name: String,
+    val noteJa: String,
+    val noteEn: String,
+    val realLd: Float,    // 最大滑空比
+    val vKmh: Float,      // 最適滑空速度
+    val spanM: Float,     // 翼幅
     val price: Int,
     val color: Int,
-    val span: Float = 1f,
-    val chord: Float = 1f,
-    val tail: Int = 0,      // 0 水平尾翼 / 1 T 尾翼(大) / 2 V 尾翼
+    val shapeChord: Float = 1f,
+    val tail: Int = 0,      // 0 水平尾翼 / 1 T 尾翼
     val taper: Float = 0.85f, // 翼端の弦長比
     val body: Float = 1f,
 ) {
-    val ldMax get() = 16f + glide * 26f
-    val vBest get() = 20f + speed * 16f
-    val maxBankDeg get() = 30f + turn * 30f
-    val bankRateDeg get() = 35f + turn * 45f
+    /** ゲーム内の滑空比。実機の差を縮めてステージが破綻しないようにしている。 */
+    val ldMax get() = 14f + 0.58f * realLd
+    val vBest get() = vKmh / 3.6f
+    val maxBankDeg get() = 50f - 0.35f * spanM
+    val bankRateDeg get() = (75f - 1.9f * spanM).coerceIn(25f, 60f)
+    val span get() = (spanM / 17f).coerceAtMost(1.5f)
+    val chord get() = shapeChord
+    fun note() = tr(noteJa, noteEn)
 }
 
 val GLIDERS = listOf(
-    GliderSpec(0, "トレーナー", "Trainer", 0.50f, 0.50f, 0.43f, 0, 0xFFD2432E.toInt()),
-    GliderSpec(1, "スウィフト", "Swift", 0.55f, 0.75f, 0.58f, 25, 0xFF2D4FC8.toInt()),
-    GliderSpec(2, "アルバトロス", "Albatross", 0.87f, 0.30f, 0.35f, 45, 0xFFE0A21A.toInt(), span = 1.25f, chord = 0.85f, taper = 0.9f),
-    GliderSpec(3, "ファルコン", "Falcon", 0.66f, 0.95f, 0.87f, 70, 0xFF7C3FC2.toInt(), span = 0.9f, chord = 1.2f, taper = 0.55f, tail = 1),
-    GliderSpec(4, "フェニックス", "Phoenix", 0.95f, 0.85f, 0.95f, 140, 0xFFE8542A.toInt(), span = 1.05f, taper = 0.6f, tail = 2),
-    GliderSpec(5, "コンドル", "Condor", 0.98f, 0.22f, 0.50f, 200, 0xFF1FA39A.toInt(), span = 1.4f, chord = 0.75f, taper = 0.5f, tail = 1, body = 1.15f),
-    GliderSpec(6, "コメット", "Comet", 0.52f, 1.00f, 1.00f, 260, 0xFFE0408C.toInt(), span = 0.72f, chord = 1.5f, taper = 0.45f, tail = 2, body = 0.85f),
+    GliderSpec(0, "SGS 2-33", "素直で安定した練習機", "Stable, forgiving trainer", 23f, 88f, 15.5f, 0, 0xFFE0892A.toInt(), shapeChord = 1.3f, taper = 0.95f),
+    GliderSpec(1, "ASK 13", "往年の複座練習機", "Classic two-seat trainer", 28f, 85f, 16.0f, 25, 0xFFD2432E.toInt(), shapeChord = 1.15f, taper = 0.9f),
+    GliderSpec(2, "ASK 21", "定番の複座。バランスが良い", "The all-round two-seater", 34f, 95f, 17.0f, 60, 0xFF2D4FC8.toInt(), shapeChord = 1.0f, taper = 0.8f),
+    GliderSpec(3, "Discus 2", "軽快な 15m 級レーサー", "Nimble 15 m racer", 43f, 100f, 15.0f, 110, 0xFF2FA05A.toInt(), shapeChord = 0.9f, taper = 0.6f),
+    GliderSpec(4, "ASG 29", "高性能な 18m 級", "High-performance 18 m", 52f, 105f, 18.0f, 180, 0xFF7C3FC2.toInt(), shapeChord = 0.8f, tail = 1, taper = 0.55f, body = 1.1f),
+    GliderSpec(5, "Eta", "超長翼の究極機", "Ultra-long-wing ultimate", 70f, 110f, 30.9f, 260, 0xFFE8A81A.toInt(), shapeChord = 0.55f, tail = 1, taper = 0.45f, body = 1.2f),
 )
 
 class Theme(
@@ -161,26 +164,26 @@ val FREE_STAGE = StageDef(
 )
 
 val STAGES = listOf(
-    StageDef(1, "草原", "Grassland", 14.0f, Route.ONE_WAY, WindMode.TAIL, 11, THEME_GRASS, 11, 0f,
+    StageDef(1, "そよ風の野原", "Breeze Meadow", 14.0f, Route.ONE_WAY, WindMode.TAIL, 11, THEME_GRASS, 11, 0f,
         90f, 25f, 2500f, trees = 0.30f, thermalP = 0.85f, thermalStr = 3.3f, sinkP = 0.15f),
-    StageDef(2, "丘と森", "Hills & Forest", 19.2f, Route.ONE_WAY, WindMode.TAIL, 14, THEME_GRASS, 22, 25f,
+    StageDef(2, "森をこえて", "Over the Woods", 19.2f, Route.ONE_WAY, WindMode.TAIL, 14, THEME_GRASS, 22, 25f,
         90f, 90f, 2200f, trees = 0.62f, thermalP = 0.8f, thermalStr = 3.4f, sinkP = 0.2f),
-    StageDef(3, "川と湖", "Rivers & Lakes", 23.2f, Route.ONE_WAY, WindMode.CROSS, 18, THEME_GRASS, 33, -30f,
+    StageDef(3, "水辺の道", "Waterside Run", 23.2f, Route.ONE_WAY, WindMode.CROSS, 18, THEME_GRASS, 33, -30f,
         80f, 45f, 2600f, waterBias = 0.2f, riverW = 0.03f, trees = 0.4f, thermalP = 0.75f, thermalStr = 3.4f, sinkP = 0.25f),
-    StageDef(4, "山麓", "Foothills", 26.1f, Route.ONE_WAY, WindMode.CROSS, 18, THEME_FOOT, 44, 40f,
+    StageDef(4, "ふもとの里", "Foothill Villages", 26.1f, Route.ONE_WAY, WindMode.CROSS, 18, THEME_FOOT, 44, 40f,
         200f, 140f, 3000f, ridge = 110f, trees = 0.35f, thermalP = 0.7f, thermalStr = 3.5f, sinkP = 0.25f,
         cloudAbove = 1800f, rockLine = 380f, playColor = 0xFF7B4FB8.toInt()),
-    StageDef(5, "山脈", "Mountains", 30.2f, Route.ONE_WAY, WindMode.HEAD, 22, THEME_FOOT, 55, -20f,
+    StageDef(5, "尾根づたい", "Ridge Run", 30.2f, Route.ONE_WAY, WindMode.HEAD, 22, THEME_FOOT, 55, -20f,
         250f, 190f, 3200f, ridge = 220f, trees = 0.3f, thermalP = 0.65f, thermalStr = 3.8f, sinkP = 0.3f,
         cloudAbove = 2000f, rockLine = 480f, playColor = 0xFF7B4FB8.toInt()),
-    StageDef(6, "雪のアルプス", "Snowy Alps", 34.0f, Route.ONE_WAY, WindMode.CROSS, 25, THEME_ALPS, 66, 70f,
+    StageDef(6, "白い稜線", "White Crest", 34.0f, Route.ONE_WAY, WindMode.CROSS, 25, THEME_ALPS, 66, 70f,
         350f, 220f, 3400f, ridge = 330f, trees = 0.35f, thermalP = 0.6f, thermalStr = 4.0f, sinkP = 0.3f,
         rainP = 0.04f, cloudAbove = 2300f, snowLine = 900f, rockLine = 640f, playColor = 0xFFDE4545.toInt()),
-    StageDef(7, "三角コース", "Triangle Course", 27.6f, Route.TRIANGLE, WindMode.CROSS, 14, THEME_GRASS, 77, 15f,
+    StageDef(7, "旗めぐり", "Flag Tour", 27.6f, Route.TRIANGLE, WindMode.CROSS, 14, THEME_GRASS, 77, 15f,
         90f, 70f, 2300f, trees = 0.45f, thermalP = 0.9f, thermalStr = 3.6f, sinkP = 0.15f),
-    StageDef(8, "湖めぐり", "Lake Tour", 26.9f, Route.TRIANGLE, WindMode.CROSS, 18, THEME_LAKE, 88, -50f,
+    StageDef(8, "ぐるり湖畔", "Lakeside Loop", 26.9f, Route.TRIANGLE, WindMode.CROSS, 18, THEME_LAKE, 88, -50f,
         70f, 40f, 2600f, waterBias = 0.45f, riverW = 0.02f, trees = 0.4f, thermalP = 0.75f, thermalStr = 3.4f, sinkP = 0.25f),
-    StageDef(9, "山岳周回", "Mountain Circuit", 36.0f, Route.CIRCUIT, WindMode.CROSS, 20, THEME_FOOT, 99, 0f,
+    StageDef(9, "峰の周回路", "Peak Circuit", 36.0f, Route.CIRCUIT, WindMode.CROSS, 20, THEME_FOOT, 99, 0f,
         250f, 200f, 3100f, ridge = 240f, trees = 0.3f, thermalP = 0.65f, thermalStr = 3.8f, sinkP = 0.3f,
         cloudAbove = 2100f, rockLine = 500f, playColor = 0xFF7B4FB8.toInt()),
 )

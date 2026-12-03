@@ -59,7 +59,7 @@ class AutopilotTest {
             }
             sim.advance(0.1f, inp)
         }
-        return "stage ${stage.id} ${stage.ja} ${g.en}: ${sim.phase} t=${(sim.flyTime).toInt()}s flown=${(sim.flown / 1000).roundToInt()}km/${stage.km} stars=${sim.stars()} remain=${sim.remaining().roundToInt()}m alt=${sim.agl.roundToInt()} ${sim.failReason}"
+        return "stage ${stage.id} ${stage.ja} ${g.name}: ${sim.phase} t=${(sim.flyTime).toInt()}s flown=${(sim.flown / 1000).roundToInt()}km/${stage.km} stars=${sim.stars()} remain=${sim.remaining().roundToInt()}m alt=${sim.agl.roundToInt()} ${sim.failReason}"
     }
 
     @Test

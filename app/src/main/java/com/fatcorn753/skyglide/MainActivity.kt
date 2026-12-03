@@ -104,12 +104,12 @@ class MainActivity : ComponentActivity() {
 
 // ---------- 共通部品 ----------
 
-private val Red = Color(0xFFFF5A36)
-private val RedD = Color(0xFFD23E1E)
-private val Green = Color(0xFF2FAE5B)
-private val GreenD = Color(0xFF1F7F40)
-private val Blue = Color(0xFF3A66DB)
-private val BlueD = Color(0xFF2446A8)
+private val Red = Color(0xFFE0892A)
+private val RedD = Color(0xFFA9611A)
+private val Green = Color(0xFF5E9B48)
+private val GreenD = Color(0xFF3F6E30)
+private val Blue = Color(0xFF4B6FA8)
+private val BlueD = Color(0xFF334F7E)
 private val Ink = Color(0xFF1E2428)
 
 @Composable
@@ -341,10 +341,11 @@ fun HangarScreen(save: Save, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = spacedBy(5.dp)) {
-                        Text2(tr(g.ja, g.en), 20.sp, Ink, FontWeight.Black)
-                        StatBar(tr("滑空", "Glide"), g.glide, Color(g.color))
-                        StatBar(tr("旋回", "Turn"), g.turn, Color(g.color))
-                        StatBar(tr("速度", "Speed"), g.speed, Color(g.color))
+                        Text2(g.name, 20.sp, Ink, FontWeight.Black)
+                        Text2(g.note(), 12.sp, Color(0xFF8A939A), FontWeight.Medium)
+                        StatBar(tr("滑空比", "L/D"), g.realLd / 70f, Color(g.color), "${g.realLd.roundToInt()}")
+                        StatBar(tr("速度", "Speed"), (g.vKmh - 70f) / 50f, Color(g.color), "${Units.speed(g.vBest)} ${Units.speedUnit()}")
+                        StatBar(tr("翼幅", "Span"), g.spanM / 32f, Color(g.color), if (Units.imperial) "%.0f ft".format(g.spanM * 3.28084f) else "%.1f m".format(g.spanM))
                         Spacer(Modifier.height(2.dp))
                         when {
                             sel -> Text2(tr("使用中", "In use"), 15.sp, Blue, FontWeight.Black)
@@ -371,12 +372,13 @@ fun BigButtonSmall(label: String, top: Color, bottom: Color, enabled: Boolean = 
 }
 
 @Composable
-fun StatBar(label: String, v: Float, color: Color) {
+fun StatBar(label: String, v: Float, color: Color, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text2(label, 11.sp, Color(0xFF8A939A), FontWeight.Medium, modifier = Modifier.width(34.dp))
+        Text2(label, 11.sp, Color(0xFF8A939A), FontWeight.Medium, modifier = Modifier.width(38.dp))
         Box(Modifier.weight(1f).height(7.dp).background(Color(0xFFE8EAEF), RoundedCornerShape(50))) {
-            Box(Modifier.fillMaxWidth(v).fillMaxHeight().background(color, RoundedCornerShape(50)))
+            Box(Modifier.fillMaxWidth(v.coerceIn(0.05f, 1f)).fillMaxHeight().background(color, RoundedCornerShape(50)))
         }
+        Text2(value, 11.sp, Ink, FontWeight.Bold, TextAlign.End, Modifier.width(64.dp))
     }
 }
 

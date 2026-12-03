@@ -549,7 +549,7 @@ fun drawHud(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, hint: St
     run {
         val r = lay.ldPanel
         g.rrect(cv, r.left, r.top, r.right, r.bottom, 24f * d, panel)
-        g.text(cv, "L/D", r.centerX(), r.top + 17f * d, 11f * d, 0xCCFFFFFF.toInt())
+        g.text(cv, tr("滑空比", "L/D"), r.centerX(), r.top + 17f * d, 11f * d, 0xCCFFFFFF.toInt())
         val ld = sim.ldNow
         g.text(cv, if (ld.isInfinite()) "∞" else if (ld > 99f) "99" else "${ld.roundToInt()}", r.centerX(), r.top + 42f * d, 24f * d, 0xFFFFFFFF.toInt())
         val tr = r.top + 52f * d
@@ -640,6 +640,8 @@ fun drawHud(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, hint: St
         g.text(cv, tr("ウィンチで上昇中…", "Winch launch…"), W / 2f, lay.topY + 130f * d, 20f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
     } else if (sim.cpFlash > 0f) {
         g.text(cv, "CHECKPOINT!", W / 2f, lay.topY + 130f * d, 26f * d, 0xFFFFD84A.toInt(), outline = 0xCC2A2F33.toInt())
+    } else if (hint == null && !def.free && def.id == 1 && sim.flyTime in 20f..45f) {
+        g.text(cv, tr("左のバーが赤い印より上なら、ゴールに届く", "If the bar is above the red mark, you can reach the goal"), W / 2f, lay.ldPanel.top - 14f * d, 15f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
     } else if (hint != null) {
         g.text(cv, hint, W / 2f, lay.ldPanel.top - 14f * d, 16f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
     }
