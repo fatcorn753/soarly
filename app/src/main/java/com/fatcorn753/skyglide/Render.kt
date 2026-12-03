@@ -13,6 +13,8 @@ class HudLayout(val w: Float, val h: Float, val d: Float, insetTop: Float, inset
     val topY = insetTop + 12f * d
     val bottomY = h - insetBottom - 12f * d
     val ppm = w / 620f
+    /** 高度で変わる拡大率。drawFlightFrame が毎フレーム入れる。 */
+    var zoom = 1f
     val gx = w / 2f
     val gy = h * 0.5f
 
@@ -595,7 +597,9 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
     val W = lay.w
     val H = lay.h
     val p = g.p
-    val ppm = lay.ppm
+    // 低空ほど拡大して地面を速く流し、高空では広く見渡す。
+    lay.zoom = lerp(1.3f, 0.88f, smooth(0f, 600f, sim.agl))
+    val ppm = lay.ppm * lay.zoom
     val gx = lay.gx
     val gy = lay.gy
     drawWorld(cv, g, world, sim.collected, sim.x, sim.y, gx, gy, ppm, W, H, sim.t, d)
@@ -649,6 +653,34 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
     drawGlider(cv, g, gx + off * 0.9f, gy + off * 0.45f, sim.heading, sim.bank, shS, 0, shadow = true, spec = sim.glider, brake = sim.brakeAmt)
     drawGlider(cv, g, gx, gy, sim.heading, sim.bank, d * 1.55f, sim.glider.color, spec = sim.glider, brake = sim.brakeAmt)
 
+    // 風切り線: 地面より手前にある空気の筋。速いほど長く濃く、機体の近くでは薄れる。
+    if (sim.phase == Phase.FLY) {
+        val fast = clamp01((sim.v / sim.glider.vBest - 0.7f) / 0.8f)
+        val hx = sin(sim.heading)
+        val hy = -cos(sim.heading)
+        val par = 1.7f
+        val gridM = 140f
+        val rngX = (W / ppm / par) * 0.5f + gridM
+        val rngY = (H / ppm / par) * 0.5f + gridM
+        val i0 = floor((sim.x - rngX) / gridM).toInt()
+        val i1 = floor((sim.x + rngX) / gridM).toInt()
+        val j0 = floor((sim.y - rngY) / gridM).toInt()
+        val j1 = floor((sim.y + rngY) / gridM).toInt()
+        val len = (6f + 22f * fast) * d
+        for (j in j0..j1) for (i in i0..i1) {
+            if (Noise.hash(i, j, 77) > 0.3f) continue
+            val ax = (i + Noise.hash(i, j, 78)) * gridM
+            val ay = (j + Noise.hash(i, j, 79)) * gridM
+            val sx = gx + (ax - sim.x) * ppm * par
+            val sy = gy + (ay - sim.y) * ppm * par
+            val dd = hypot(sx - gx, sy - gy) / (110f * d)
+            val a = (70f * (0.35f + 0.65f * fast) * clamp01(dd - 0.4f)).toInt()
+            if (a <= 2) continue
+            g.stroke(withAlpha(0xFFFFFFFF.toInt(), a), 1.6f * d)
+            cv.drawLine(sx, sy, sx - hx * len, sy - hy * len, p)
+        }
+    }
+
     drawClouds(cv, g, world, sim.x, sim.y, gx, gy, ppm, W, H, sim.t, d)
     if (sim.phase == Phase.FLY) drawBankDial(cv, g, gx, gy - 96f * d, sim.bank, sim.glider.maxBankDeg, d)
     drawHud(cv, g, sim, input, lay, hint, paused)
@@ -680,8 +712,8 @@ private fun drawBankDial(cv: Canvas, g: Gfx, cx: Float, cy: Float, bank: Float, 
 
 private fun pointer(cv: Canvas, g: Gfx, lay: HudLayout, sim: Sim, tx: Float, ty: Float, color: Int, label: String) {
     val d = lay.d
-    val sx = lay.gx + (tx - sim.x) * lay.ppm
-    val sy = lay.gy + (ty - sim.y) * lay.ppm
+    val sx = lay.gx + (tx - sim.x) * lay.ppm * lay.zoom
+    val sy = lay.gy + (ty - sim.y) * lay.ppm * lay.zoom
     val l = 34f * d
     val r = lay.w - 34f * d
     val t = lay.topY + 110f * d
