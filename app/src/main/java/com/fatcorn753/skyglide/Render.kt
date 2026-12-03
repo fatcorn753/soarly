@@ -954,6 +954,13 @@ fun drawHud(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, hint: St
         g.text(cv, "Ave. " + Units.vario(sim.avgVz), cx, cy + 41f * d, 10f * d, 0xCCFFFFFF.toInt())
     }
 
+    // チュートリアル: まだ傾けていないあいだ、左右ボタンの帯を脈打たせて指す
+    if (!def.free && def.id == 1 && sim.phase == Phase.FLY && sim.bankedT < 0f && sim.flyTime < 40f) {
+        val a = (0.5f + 0.5f * sin(sim.t * 5f))
+        g.stroke(withAlpha(0xFFFFFF, (60 + 150 * a).toInt()), 3f * d)
+        g.rf.set(lay.pill.left, lay.pill.top, lay.pill.right, lay.pill.bottom)
+        cv.drawRoundRect(g.rf, 26f * d, 26f * d, g.p)
+    }
     // メッセージ
     if (sim.phase == Phase.WINCH) {
         g.text(cv, tr("ウィンチで上昇中…", "Winch launch…"), W / 2f, lay.topY + 182f * d, 20f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())

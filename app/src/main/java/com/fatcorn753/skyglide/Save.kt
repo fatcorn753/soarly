@@ -23,6 +23,8 @@ class Save(private val sp: SharedPreferences) {
         private set
     var imperial by mutableStateOf(sp.getBoolean("imperial", false))
         private set
+    var sound by mutableStateOf(sp.getBoolean("sound", true))
+        private set
     val stars = mutableStateMapOf<Int, Int>().also { m ->
         for (s in STAGES) m[s.id] = sp.getInt("star_${s.id}", 0)
     }
@@ -59,6 +61,11 @@ class Save(private val sp: SharedPreferences) {
     fun chooseLang(mode: Int) {
         langMode = mode
         sp.edit().putInt("lang", mode).apply()
+    }
+
+    fun chooseSound(v: Boolean) {
+        sound = v
+        sp.edit().putBoolean("sound", v).apply()
     }
 
     fun chooseImperial(v: Boolean) {

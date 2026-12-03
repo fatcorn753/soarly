@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.DisposableEffect
 import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -73,6 +74,9 @@ sealed class Screen {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onPause() { super.onPause(); SoundEngine.appPaused = true }
+    override fun onResume() { super.onResume(); SoundEngine.appPaused = false }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -399,8 +403,8 @@ fun HelpScreen(save: Save, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val items = listOf(
         tr("ゴールを目指す", "Reach the goal") to tr(
-            "ウィンチ(地上の車)に引かれて上昇し、離脱してからは風と上昇気流だけで飛びます。ゴールの円の中に静かに降りれば成功です。強く降りたり、水に落ちたり、ゴールの手前で降りると失敗です。",
-            "A ground winch tows you up. After release you fly on wind and thermals alone. Land gently inside the goal circle. Hard landings, water, or landing short count as a fail.",
+            "ウィンチ(地上の車)に引かれて上昇し、離脱してからは風と上昇気流だけで飛びます。ゴールの円の中に静かに降りれば成功で、着いたあとは少し滑って止まります。強く降りたり、水に落ちたり、ゴールの手前で降りると失敗です。星は成功で 1 つ、早く着くほど最大 3 つです。",
+            "A ground winch tows you up. After release you fly on wind and thermals alone. Land gently inside the goal circle, then roll to a stop. Hard landings, water, or landing short count as a fail. You earn 1 star for landing, up to 3 for a faster time.",
         ),
         tr("傾ける(画面下の ‹ ›)", "Bank (‹ › at the bottom)") to tr(
             "左右のボタンを押している間、その向きに傾いて旋回します。機体の上の目盛りが今の傾き。深く傾けるほど小さく回れますが、沈む速さも増えます。",
@@ -458,6 +462,11 @@ fun SettingsScreen(save: Save, onBack: () -> Unit) {
                 Choice("日本語", save.langMode == 1) { save.chooseLang(1) }
                 Choice("English", save.langMode == 2) { save.chooseLang(2) }
             }
+            Text2(tr("効果音", "Sound"), 14.sp, Color(0xFF5E6E78))
+            Row(horizontalArrangement = spacedBy(10.dp)) {
+                Choice(tr("オン", "On"), save.sound) { save.chooseSound(true) }
+                Choice(tr("オフ", "Off"), !save.sound) { save.chooseSound(false) }
+            }
             Text2(tr("単位", "Units"), 14.sp, Color(0xFF5E6E78))
             Row(horizontalArrangement = spacedBy(10.dp)) {
                 Choice(tr("メートル (m, km/h)", "Metric (m, km/h)"), !save.imperial) { save.chooseImperial(false) }
@@ -510,6 +519,12 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
 
     BackHandler { if (result == null) paused = !paused else onExit() }
 
+    val sound = remember { SoundEngine() }
+    DisposableEffect(Unit) {
+        sound.start()
+        onDispose { sound.release() }
+    }
+
     LaunchedEffect(sim, paused) {
         if (paused) return@LaunchedEffect
         var last = 0L
@@ -518,6 +533,7 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
                 val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
                 sim.advance(dt * input.speedMul, input)
+                sound.update(sim, save.sound && input.speedMul == 1, paused)
                 tick = now
             }
         }
@@ -575,7 +591,13 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
         ) {
             @Suppress("UNUSED_VARIABLE") val tk = tick
             val lay = HudLayout(size.width, size.height, this.density, insT, insB)
-            val hint = if (stage.id == 1 && sim.phase == Phase.FLY && sim.flyTime < 18f) tr("白い輪の中で旋回して高度を稼ごう", "Circle inside the white rings to climb") else null
+            val hint = if (stage.id == 1 && sim.phase == Phase.FLY) {
+                when {
+                    sim.bankedT < 0f && sim.flyTime < 40f -> tr("画面の下の左右を押して傾けよう", "Press left or right at the bottom to bank")
+                    sim.bankedT >= 0f && sim.flyTime < sim.bankedT + 14f -> tr("白い輪の中で旋回して高度を稼ごう", "Circle inside the white rings to climb")
+                    else -> null
+                }
+            } else null
             drawIntoCanvas { c -> drawFlightFrame(c.nativeCanvas, gfx, sim, input, lay, hint, paused) }
         }
 

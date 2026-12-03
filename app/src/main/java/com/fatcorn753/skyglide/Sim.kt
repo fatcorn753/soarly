@@ -2,7 +2,7 @@ package com.fatcorn753.skyglide
 
 import kotlin.math.*
 
-enum class Phase { WINCH, FLY, LANDED, FAILED }
+enum class Phase { WINCH, FLY, ROLLOUT, LANDED, FAILED }
 
 class Input {
     @JvmField var bank = 0f      // -1 左 .. +1 右
@@ -48,6 +48,10 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
     var note = ""              // 画面に出す知らせ
     var noteUntil = 0f
     var noteBad = false
+    /** 初めて深く傾けた時刻(flyTime)。-1 はまだ。チュートリアル用。 */
+    var bankedT = -1f
+    private var pendingPhase = Phase.FAILED
+    private var pendingReason = ""
     private var bankVel = 0f
     private var turnRate = 0f
     private var lastAir = 0f
@@ -139,7 +143,9 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
             inp.release = false
             return
         }
+        if (phase == Phase.ROLLOUT) { rollout(dt, inp); return }
         flyTime += dt
+        if (bankedT < 0f && abs(bank) > 0.35f) bankedT = flyTime
         // 速度: 0..1 のピッチを v/vBest = 0.7..1.9 に対応づける。
         val xr = 0.7f + 1.2f * inp.pitch
         val targetV = glider.vBest * xr
@@ -246,15 +252,44 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
         val inGoal = hypot(x - world.goal.x, y - world.goal.y) < GOAL_RADIUS
         val allCp = world.checkpoints.isEmpty() || nextCp >= world.checkpoints.size
         val water = world.isWater(ground)
+        var ph = Phase.FAILED
+        var why = ""
         when {
-            water -> { phase = Phase.FAILED; failReason = tr("水に落ちました", "You landed in the water") }
-            world.def.free && inGoal -> phase = Phase.LANDED
-            world.def.free -> { phase = Phase.FAILED; failReason = tr("不時着しました", "Outlanding") }
-            inGoal && allCp && touchSink < 9f -> phase = Phase.LANDED
-            inGoal && !allCp -> { phase = Phase.FAILED; failReason = tr("チェックポイントを通っていません", "You missed a checkpoint") }
-            inGoal -> { phase = Phase.FAILED; failReason = tr("着陸が激しすぎました", "Landing was too hard") }
-            cableBroke -> { phase = Phase.FAILED; failReason = tr("ワイヤーが切れて不時着しました", "You landed after the cable failed") }
-            else -> { phase = Phase.FAILED; failReason = tr("ゴールの手前で不時着しました", "You landed short of the goal") }
+            water -> why = tr("水に落ちました", "You landed in the water")
+            world.def.free && inGoal -> ph = Phase.LANDED
+            world.def.free -> why = tr("不時着しました", "Outlanding")
+            inGoal && allCp && touchSink < 9f -> ph = Phase.LANDED
+            inGoal && !allCp -> why = tr("チェックポイントを通っていません", "You missed a checkpoint")
+            inGoal -> why = tr("着陸が激しすぎました", "Landing was too hard")
+            cableBroke -> why = tr("ワイヤーが切れて不時着しました", "You landed after the cable failed")
+            else -> why = tr("ゴールの手前で不時着しました", "You landed short of the goal")
+        }
+        if (water || ph == Phase.FAILED && touchSink >= 9f) {
+            // 水没や激しい墜落はその場で終わり
+            phase = ph; failReason = why
+            return
+        }
+        // 接地後に少し滑走する。結果は接地した場所で決まっていて、止まってから確定する。
+        pendingPhase = ph; pendingReason = why
+        phase = Phase.ROLLOUT
+        vz = 0f
+    }
+
+    /** 接地後の滑走: 車輪のころがりで減速する。ブレーキを押すと早く止まる。 */
+    private fun rollout(dt: Float, inp: Input) {
+        brakeAmt += ((if (inp.brake) 1f else 0f) - brakeAmt) * min(1f, 6f * dt)
+        v = max(0f, v - (4.5f + 10f * brakeAmt) * dt)
+        bank -= bank * min(1f, 3f * dt)
+        gsx = sin(heading) * v + world.windX * 0.2f
+        gsy = -cos(heading) * v + world.windY * 0.2f
+        x += gsx * dt
+        y += gsy * dt
+        ground = world.elev(x, y)
+        alt = ground
+        vz = 0f
+        if (v < 1.5f || world.isWater(ground)) {
+            phase = pendingPhase
+            failReason = pendingReason
         }
     }
 
