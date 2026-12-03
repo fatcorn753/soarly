@@ -57,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -66,6 +68,7 @@ sealed class Screen {
     data object Stages : Screen()
     data object Hangar : Screen()
     data object Settings : Screen()
+    data object Help : Screen()
     class Flight(val stage: StageDef, val nonce: Int = 0) : Screen()
 }
 
@@ -85,10 +88,11 @@ class MainActivity : ComponentActivity() {
             key(save.langMode, save.imperial) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFBFE3F5))) {
                     when (val s = screen) {
-                        Screen.Title -> TitleScreen(save, onPlay = { screen = Screen.Stages }, onFree = { screen = Screen.Flight(FREE_STAGE) }, onHangar = { screen = Screen.Hangar }, onSettings = { screen = Screen.Settings })
+                        Screen.Title -> TitleScreen(save, onPlay = { screen = Screen.Stages }, onFree = { screen = Screen.Flight(FREE_STAGE) }, onHangar = { screen = Screen.Hangar }, onSettings = { screen = Screen.Settings }, onHelp = { screen = Screen.Help })
                         Screen.Stages -> StagesScreen(save, onBack = { screen = Screen.Title }, onPick = { screen = Screen.Flight(it) })
                         Screen.Hangar -> HangarScreen(save, onBack = { screen = Screen.Title })
-                        Screen.Settings -> SettingsScreen(save, onBack = { screen = Screen.Title })
+                        Screen.Help -> HelpScreen(save, onBack = { screen = Screen.Title })
+        Screen.Settings -> SettingsScreen(save, onBack = { screen = Screen.Title })
                         is Screen.Flight -> FlightScreen(
                             stage = s.stage, nonce = s.nonce, save = save,
                             onExit = { screen = if (s.stage.free) Screen.Title else Screen.Stages },
@@ -199,7 +203,7 @@ fun ScreenHeader(title: String, save: Save, onBack: () -> Unit, showCoins: Boole
 // ---------- タイトル ----------
 
 @Composable
-fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: () -> Unit, onSettings: () -> Unit) {
+fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit) {
     val world = remember { World(STAGES[0]) }
     val glider = save.glider()
     val sim = remember(glider.id) { Sim(world, glider, demo = true).also { it.x = -120f; it.y = 520f; it.heading = 2.2f } }
@@ -237,6 +241,12 @@ fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: ()
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSettings),
                     contentAlignment = Alignment.Center,
                 ) { Text2("⚙", 24.sp, Ink, FontWeight.Black) }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    Modifier.size(46.dp).background(Color.White, CircleShape)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onHelp),
+                    contentAlignment = Alignment.Center,
+                ) { Text2("?", 24.sp, Ink, FontWeight.Black) }
                 Spacer(Modifier.weight(1f))
                 CoinPill(save.coins)
             }
@@ -379,6 +389,58 @@ fun StatBar(label: String, v: Float, color: Color, value: String) {
             Box(Modifier.fillMaxWidth(v.coerceIn(0.05f, 1f)).fillMaxHeight().background(color, RoundedCornerShape(50)))
         }
         Text2(value, 11.sp, Ink, FontWeight.Bold, TextAlign.End, Modifier.width(64.dp))
+    }
+}
+
+// ---------- 遊び方 ----------
+
+@Composable
+fun HelpScreen(save: Save, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val items = listOf(
+        tr("ゴールを目指す", "Reach the goal") to tr(
+            "ウィンチ(地上の車)に引かれて上昇し、離脱してからは風と上昇気流だけで飛びます。ゴールの円の中に静かに降りれば成功です。強く降りたり、水に落ちたり、ゴールの手前で降りると失敗です。",
+            "A ground winch tows you up. After release you fly on wind and thermals alone. Land gently inside the goal circle. Hard landings, water, or landing short count as a fail.",
+        ),
+        tr("傾ける(画面下の ‹ ›)", "Bank (‹ › at the bottom)") to tr(
+            "左右のボタンを押している間、その向きに傾いて旋回します。機体の上の目盛りが今の傾き。深く傾けるほど小さく回れますが、沈む速さも増えます。",
+            "Hold a button to bank and turn that way. The dial above the glider shows the angle. Steeper banks turn tighter but sink faster.",
+        ),
+        tr("ピッチ(右のバー)", "Pitch (right bar)") to tr(
+            "速度を決めます。「最良」の位置がいちばん遠くへ滑れます。速くすると風に負けにくく、遅くすると沈みにくい代わりに、遅すぎると失速して急に沈みます。",
+            "Sets your speed. “Best” glides farthest. Faster fights headwind; slower sinks less, but too slow stalls and drops fast.",
+        ),
+        tr("離脱 / ブレーキ", "Release / Brake") to tr(
+            "離脱: ウィンチのワイヤーを外します。ピッチで速度を保たないとワイヤーが切れることがあります。ブレーキ: 押している間スポイラーを開いて、急に降下します(高すぎるとき用)。",
+            "Release: drop the winch cable. Keep the speed right or the cable can snap. Brake: hold to open the spoilers and descend steeply when you are too high.",
+        ),
+        tr("上昇気流(白い輪)", "Thermals (white rings)") to tr(
+            "輪の中で旋回すると上昇します。時間とともに風下へ流れ、やがて消えます。濃い輪は下降気流、雨の下では大きく沈みます。",
+            "Circle inside a ring to climb. Thermals drift downwind and fade away. Dark rings are sinking air; rain sinks you hard.",
+        ),
+        tr("計器の見かた", "Instruments") to tr(
+            "左下: 速度。中央: 昇降計(+ 上昇 / − 降下、「Ave.」は少し前からの平均)。右下: 海抜高度と、地面からの高さ(AGL)。左のバー「滑空比」: 赤い印より上なら今の高度でゴールに届きます。",
+            "Bottom left: speed. Center: vario (+ climb / − sink, “Ave.” is a recent average). Bottom right: altitude and height above ground (AGL). Left “L/D” bar: above the red mark means you can reach the goal.",
+        ),
+        tr("地図と矢印", "Map and arrow") to tr(
+            "左上の丸い地図に、スタート・ゴール・上昇気流が出ます。画面の紫の矢印はゴールの方向と距離。上のバーは進み具合です。",
+            "The round map (top left) shows start, goal and thermals. The purple arrow points to the goal with distance. The top bar is your progress.",
+        ),
+        tr("コインと格納庫", "Coins and Hangar") to tr(
+            "飛びながらコインを集めると、格納庫で機体を買えます。機体ごとに滑空比・速度・得意な飛び方が違います。右上の ×1 は時間を速めるボタンです。",
+            "Collect coins in flight to buy gliders in the Hangar. Each glider differs in glide ratio, speed and handling. The ×1 button (top right) speeds up time.",
+        ),
+    )
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        ScreenHeader(tr("遊び方", "How to play"), save, onBack, showCoins = false)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = spacedBy(12.dp)) {
+            for ((h, b) in items) {
+                Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = spacedBy(6.dp)) {
+                    Text2(h, 16.sp, Ink, FontWeight.Black)
+                    Text2(b, 14.sp, Color(0xFF5E6E78), FontWeight.Medium)
+                }
+            }
+        }
     }
 }
 
