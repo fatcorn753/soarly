@@ -23,3 +23,7 @@ JDK 17 以上と Android SDK が必要です。
 ## 構成
 
 `Data.kt`(機体・ステージ) / `World.kt`(地形・気流) / `Sim.kt`(物理) / `Render.kt`(描画・HUD) / `MainActivity.kt`(画面) / `Save.kt`(保存)
+
+## ライセンス
+
+MIT(`LICENSE` を参照)。実在の機体名は識別のために使っており、各権利者とは無関係です。
