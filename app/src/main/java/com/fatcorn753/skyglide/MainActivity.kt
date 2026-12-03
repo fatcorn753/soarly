@@ -70,7 +70,7 @@ sealed class Screen {
     data object Hangar : Screen()
     data object Settings : Screen()
     data object Help : Screen()
-    class Flight(val stage: StageDef, val nonce: Int = 0) : Screen()
+    class Flight(val stage: StageDef, val nonce: Int = 0, val auto: Boolean = false) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -92,15 +92,15 @@ class MainActivity : ComponentActivity() {
             key(save.langMode, save.imperial) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFBFE3F5))) {
                     when (val s = screen) {
-                        Screen.Title -> TitleScreen(save, onPlay = { screen = Screen.Stages }, onFree = { screen = Screen.Flight(FREE_STAGE) }, onHangar = { screen = Screen.Hangar }, onSettings = { screen = Screen.Settings }, onHelp = { screen = Screen.Help })
+                        Screen.Title -> TitleScreen(save, onPlay = { screen = Screen.Stages }, onFree = { screen = Screen.Flight(FREE_STAGE) }, onWatch = { screen = Screen.Flight(FREE_STAGE, auto = true) }, onHangar = { screen = Screen.Hangar }, onSettings = { screen = Screen.Settings }, onHelp = { screen = Screen.Help })
                         Screen.Stages -> StagesScreen(save, onBack = { screen = Screen.Title }, onPick = { screen = Screen.Flight(it) })
                         Screen.Hangar -> HangarScreen(save, onBack = { screen = Screen.Title })
                         Screen.Help -> HelpScreen(save, onBack = { screen = Screen.Title })
         Screen.Settings -> SettingsScreen(save, onBack = { screen = Screen.Title })
                         is Screen.Flight -> FlightScreen(
-                            stage = s.stage, nonce = s.nonce, save = save,
+                            stage = s.stage, nonce = s.nonce, auto = s.auto, save = save,
                             onExit = { screen = if (s.stage.free) Screen.Title else Screen.Stages },
-                            onRetry = { screen = Screen.Flight(s.stage, s.nonce + 1) },
+                            onRetry = { screen = Screen.Flight(s.stage, s.nonce + 1, s.auto) },
                             onNext = { st -> screen = Screen.Flight(st) },
                         )
                     }
@@ -207,7 +207,7 @@ fun ScreenHeader(title: String, save: Save, onBack: () -> Unit, showCoins: Boole
 // ---------- タイトル ----------
 
 @Composable
-fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit) {
+fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onWatch: () -> Unit, onHangar: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit) {
     val world = remember { World(STAGES[0]) }
     val glider = save.glider()
     val sim = remember(glider.id) { Sim(world, glider, demo = true).also { it.x = -120f; it.y = 520f; it.heading = 2.2f } }
@@ -232,7 +232,7 @@ fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: ()
                 val cv = c.nativeCanvas
                 val ppm = this.size.width / 700f
                 val gx = this.size.width / 2f
-                val gy = this.size.height * 0.62f
+                val gy = this.size.height * 0.5f
                 drawWorld(cv, gfx, world, emptySet(), sim.x, sim.y, gx, gy, ppm, this.size.width, this.size.height, sim.t, density)
                 drawGlider(cv, gfx, gx + 20f, gy + 26f, sim.heading, sim.bank, density * 1.6f, 0, shadow = true, spec = glider)
                 drawGlider(cv, gfx, gx, gy, sim.heading, sim.bank, density * 1.6f, glider.color, spec = glider)
@@ -271,6 +271,8 @@ fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: ()
             BigButton(tr("フリーフライト", "Free Flight"), Green, GreenD, Modifier.fillMaxWidth().padding(horizontal = 30.dp), "◎", onFree)
             Spacer(Modifier.height(14.dp))
             BigButton(tr("格納庫", "Hangar"), Blue, BlueD, Modifier.fillMaxWidth().padding(horizontal = 30.dp), "✈", onHangar)
+            Spacer(Modifier.height(14.dp))
+            BigButton(tr("オート観賞", "Watch (Auto)"), Color(0xFF7B63A8), Color(0xFF5C4A82), Modifier.fillMaxWidth().padding(horizontal = 30.dp), "👁", onWatch)
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -504,11 +506,12 @@ fun fmtTime(s: Float): String {
 }
 
 @Composable
-fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, onRetry: () -> Unit, onNext: (StageDef) -> Unit) {
+fun FlightScreen(stage: StageDef, nonce: Int, auto: Boolean, save: Save, onExit: () -> Unit, onRetry: () -> Unit, onNext: (StageDef) -> Unit) {
     val glider = remember(nonce) { save.glider() }
     val world = remember(stage) { World(stage) }
     val sim = remember(nonce, stage) { Sim(world, glider) }
     val input = remember(nonce, stage) { Input() }
+    val bot = remember(nonce, stage) { Autopilot(world) }
     val gfx = remember { Gfx() }
     var paused by remember { mutableStateOf(false) }
     var tick by remember { mutableLongStateOf(0L) }
@@ -532,6 +535,7 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
             androidx.compose.runtime.withFrameNanos { now ->
                 val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
+                if (auto) bot.control(sim, input, dt * input.speedMul)
                 sim.advance(dt * input.speedMul, input)
                 sound.update(sim, save.sound && input.speedMul == 1, paused)
                 tick = now
@@ -543,8 +547,10 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
             val before = save.stars[stage.id] ?: 0
             var bonus = 0
             if (ok && !stage.free) bonus = if (before == 0) 30 + 10 * stars else 10 + 5 * maxOf(0, stars - before)
-            save.addCoins(sim.coins + bonus)
-            if (ok && !stage.free) save.setStars(stage.id, stars)
+            if (!auto) {
+                save.addCoins(sim.coins + bonus)
+                if (ok && !stage.free) save.setStars(stage.id, stars)
+            }
             result = FlightResult(ok, stars, sim.flyTime + sim.releaseT, sim.coins, bonus, sim.failReason, sim.flown, before == 0, stage.free)
         }
     }
@@ -563,6 +569,8 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
                         for (c in ev.changes) {
                             if (c.pressed && !c.previousPressed) {
                                 roles[c.id] = lay.role(c.position.x, c.position.y, sim.phase == Phase.WINCH)
+                                // オート中は操縦系の操作を受け付けない(一時停止と倍速だけ)
+                                if (auto && (roles[c.id] ?: 0) !in intArrayOf(4, 5)) roles[c.id] = 0
                                 if (roles[c.id] == 6) input.release = true
                             }
                             val role = roles[c.id] ?: 0
@@ -583,15 +591,17 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
                             }
                             c.consume()
                         }
-                        input.bank = (if (right) 1f else 0f) - (if (left) 1f else 0f)
-                        input.brake = brake
+                        if (!auto) {
+                            input.bank = (if (right) 1f else 0f) - (if (left) 1f else 0f)
+                            input.brake = brake
+                        }
                     }
                 }
             },
         ) {
             @Suppress("UNUSED_VARIABLE") val tk = tick
             val lay = HudLayout(size.width, size.height, this.density, insT, insB)
-            val hint = if (stage.id == 1 && sim.phase == Phase.FLY) {
+            val hint = if (auto) tr("オート操縦で飛行中", "Autopilot flying") else if (stage.id == 1 && sim.phase == Phase.FLY) {
                 when {
                     sim.bankedT < 0f && sim.flyTime < 40f -> tr("画面の下の左右を押して傾けよう", "Press left or right at the bottom to bank")
                     sim.bankedT >= 0f && sim.flyTime < sim.bankedT + 14f -> tr("白い輪の中で旋回して高度を稼ごう", "Circle inside the white rings to climb")
