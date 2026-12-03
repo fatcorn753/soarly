@@ -203,7 +203,7 @@ fun TitleScreen(save: Save, onPlay: () -> Unit, onFree: () -> Unit, onHangar: ()
     val world = remember { World(STAGES[0]) }
     val glider = save.glider()
     val sim = remember(glider.id) { Sim(world, glider, demo = true).also { it.x = -120f; it.y = 520f; it.heading = 2.2f } }
-    val input = remember { Input() }
+    val input = remember { Input().apply { pitch = 0.25f } }
     var tick by remember { mutableLongStateOf(0L) }
     val gfx = remember { Gfx() }
     LaunchedEffect(sim) {
@@ -467,7 +467,7 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
             if (ok && !stage.free) bonus = if (before == 0) 30 + 10 * stars else 10 + 5 * maxOf(0, stars - before)
             save.addCoins(sim.coins + bonus)
             if (ok && !stage.free) save.setStars(stage.id, stars)
-            result = FlightResult(ok, stars, sim.flyTime + WINCH_TIME, sim.coins, bonus, sim.failReason, sim.flown, before == 0, stage.free)
+            result = FlightResult(ok, stars, sim.flyTime + sim.releaseT, sim.coins, bonus, sim.failReason, sim.flown, before == 0, stage.free)
         }
     }
 
@@ -481,8 +481,12 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
                         val ev = awaitPointerEvent()
                         var left = false
                         var right = false
+                        var brake = false
                         for (c in ev.changes) {
-                            if (c.pressed && !c.previousPressed) roles[c.id] = lay.role(c.position.x, c.position.y)
+                            if (c.pressed && !c.previousPressed) {
+                                roles[c.id] = lay.role(c.position.x, c.position.y, sim.phase == Phase.WINCH)
+                                if (roles[c.id] == 6) input.release = true
+                            }
                             val role = roles[c.id] ?: 0
                             if (!c.pressed) {
                                 if (c.previousPressed) {
@@ -496,11 +500,13 @@ fun FlightScreen(stage: StageDef, nonce: Int, save: Save, onExit: () -> Unit, on
                             when (role) {
                                 1 -> left = true
                                 2 -> right = true
+                                7 -> brake = true
                                 3 -> input.pitch = lay.pitchFromY(c.position.y)
                             }
                             c.consume()
                         }
                         input.bank = (if (right) 1f else 0f) - (if (left) 1f else 0f)
+                        input.brake = brake
                     }
                 }
             },

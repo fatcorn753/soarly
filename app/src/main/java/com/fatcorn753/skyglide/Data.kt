@@ -63,6 +63,11 @@ data class GliderSpec(
     val tail: Int = 0,      // 0 水平尾翼 / 1 T 尾翼
     val taper: Float = 0.85f, // 翼端の弦長比
     val body: Float = 1f,
+    val seats: Int = 1,
+    val boom: Float = 0.6f,         // 尾部の細さ(胴体前部に対する比)
+    val winglet: Boolean = false,
+    val strut: Boolean = false,     // 翼を支える支柱
+    val elliptic: Boolean = false,  // 翼端が丸い楕円翼
 ) {
     /** ゲーム内の滑空比。実機の差を縮めてステージが破綻しないようにしている。 */
     val ldMax get() = 14f + 0.58f * realLd
@@ -75,12 +80,12 @@ data class GliderSpec(
 }
 
 val GLIDERS = listOf(
-    GliderSpec(0, "SGS 2-33", "素直で安定した練習機", "Stable, forgiving trainer", 23f, 88f, 15.5f, 0, 0xFFE0892A.toInt(), shapeChord = 1.3f, taper = 0.95f),
-    GliderSpec(1, "ASK 13", "往年の複座練習機", "Classic two-seat trainer", 28f, 85f, 16.0f, 25, 0xFFD2432E.toInt(), shapeChord = 1.15f, taper = 0.9f),
-    GliderSpec(2, "ASK 21", "定番の複座。バランスが良い", "The all-round two-seater", 34f, 95f, 17.0f, 60, 0xFF2D4FC8.toInt(), shapeChord = 1.0f, taper = 0.8f),
-    GliderSpec(3, "Discus 2", "軽快な 15m 級レーサー", "Nimble 15 m racer", 43f, 100f, 15.0f, 110, 0xFF2FA05A.toInt(), shapeChord = 0.9f, taper = 0.6f),
-    GliderSpec(4, "ASG 29", "高性能な 18m 級", "High-performance 18 m", 52f, 105f, 18.0f, 180, 0xFF7C3FC2.toInt(), shapeChord = 0.8f, tail = 1, taper = 0.55f, body = 1.1f),
-    GliderSpec(5, "Eta", "超長翼の究極機", "Ultra-long-wing ultimate", 70f, 110f, 30.9f, 260, 0xFFE8A81A.toInt(), shapeChord = 0.55f, tail = 1, taper = 0.45f, body = 1.2f),
+    GliderSpec(0, "SGS 2-33", "素直で安定した練習機", "Stable, forgiving trainer", 23f, 88f, 15.5f, 0, 0xFFE0892A.toInt(), shapeChord = 1.3f, taper = 0.95f, seats = 2, boom = 0.4f, body = 1.1f),
+    GliderSpec(1, "ASK 13", "往年の複座練習機", "Classic two-seat trainer", 28f, 85f, 16.0f, 25, 0xFFD2432E.toInt(), shapeChord = 1.15f, taper = 0.9f, seats = 2),
+    GliderSpec(2, "ASK 21", "定番の複座。バランスが良い", "The all-round two-seater", 34f, 95f, 17.0f, 60, 0xFF2D4FC8.toInt(), shapeChord = 1.0f, taper = 0.8f, seats = 2),
+    GliderSpec(3, "Discus 2", "軽快な 15m 級レーサー", "Nimble 15 m racer", 43f, 100f, 15.0f, 110, 0xFF2FA05A.toInt(), shapeChord = 0.9f, taper = 0.6f, winglet = true, elliptic = true),
+    GliderSpec(4, "ASG 29", "高性能な 18m 級", "High-performance 18 m", 52f, 105f, 18.0f, 180, 0xFF7C3FC2.toInt(), shapeChord = 0.8f, tail = 1, taper = 0.55f, body = 1.1f, winglet = true, elliptic = true),
+    GliderSpec(5, "Eta", "超長翼の究極機", "Ultra-long-wing ultimate", 70f, 110f, 30.9f, 260, 0xFFE8A81A.toInt(), shapeChord = 0.55f, tail = 1, taper = 0.45f, body = 1.2f, elliptic = true),
 )
 
 class Theme(

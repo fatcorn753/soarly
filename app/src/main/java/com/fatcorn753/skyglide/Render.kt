@@ -12,7 +12,7 @@ import kotlin.math.*
 class HudLayout(val w: Float, val h: Float, val d: Float, insetTop: Float, insetBottom: Float) {
     val topY = insetTop + 12f * d
     val bottomY = h - insetBottom - 12f * d
-    val ppm = w / 900f
+    val ppm = w / 620f
     val gx = w / 2f
     val gy = h * 0.5f
 
@@ -43,14 +43,18 @@ class HudLayout(val w: Float, val h: Float, val d: Float, insetTop: Float, inset
     val panelH = 176f * d
     val ldPanel = RectF(12f * d, pill.top - 12f * d - panelH, 12f * d + panelW, pill.top - 12f * d)
     val pitchPanel = RectF(w - 12f * d - panelW, ldPanel.top, w - 12f * d, ldPanel.bottom)
+    val brakeR = 30f * d
+    val brakeCx = w - 12f * d - panelW / 2f
+    val brakeCy = pitchPanel.top - 14f * d - brakeR
     val sliderTop get() = pitchPanel.top + 62f * d
     val sliderBottom get() = pitchPanel.bottom - 24f * d
 
-    fun role(px: Float, py: Float): Int {
+    fun role(px: Float, py: Float, winch: Boolean = false): Int {
         if (hypot(px - pauseCx, py - pauseCy) < pauseR + 8f * d) return 4
         if (hypot(px - speedBtnCx, py - speedBtnCy) < 20f * d) return 5
+        if (!winch && hypot(px - brakeCx, py - brakeCy) < brakeR + 12f * d) return 7
         if (pitchPanel.contains(px, py) || (px > w - 80f * d && py > pitchPanel.top - 20f * d && py < pill.top)) return 3
-        if (py >= pill.top - 20f * d && py <= bottomY + 12f * d) return if (px < w / 2f) 1 else 2
+        if (py >= pill.top - 20f * d && py <= bottomY + 12f * d) return if (winch) 6 else if (px < w / 2f) 1 else 2
         return 0
     }
 
@@ -262,7 +266,7 @@ fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Floa
     }
 
     // 気流
-    world.forCells(x0 - 220f, y0 - 220f, x1 + 220f, y1 + 220f) { c ->
+    world.forCells(x0 - 900f, y0 - 900f, x1 + 900f, y1 + 900f) { c ->
         for (z in c.zones) {
             val px = sx0 + (z.x - camX) * ppm
             val py = sy0 + (z.y - camY) * ppm
@@ -283,19 +287,22 @@ fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Floa
             }
         }
         for (t in c.thermals) {
-            val px = sx0 + (t.x - camX) * ppm
-            val py = sy0 + (t.y - camY) * ppm
-            val rr = t.r * ppm
+            t.update(time, windX, windY)
+            if (t.env < 0.05f) continue
+            val px = sx0 + (t.curX - camX) * ppm
+            val py = sy0 + (t.curY - camY) * ppm
+            val rr = t.r * ppm * (0.6f + 0.4f * t.env)
             if (px + rr < 0 || px - rr > W || py + rr < 0 || py - rr > H) continue
+            val e = t.env
             // 雲の影(風下にずらす)
-            g.fill(0x24101C10); cv.drawCircle(px + windX * 6f * ppm, py + windY * 6f * ppm, rr * 0.8f, p)
-            if (t.s > 5.2f) { g.fill(0x30FFE45A); cv.drawCircle(px, py, rr, p) }
-            g.stroke(0xA0FFFFFF.toInt(), 2f * d); cv.drawCircle(px, py, rr, p)
+            g.fill(withAlpha(0x101C10, (0x26 * e).toInt())); cv.drawCircle(px + windX * 6f * ppm, py + windY * 6f * ppm, rr * 0.8f, p)
+            if (t.s > 5.2f) { g.fill(withAlpha(0xFFE45A, (0x30 * e).toInt())); cv.drawCircle(px, py, rr, p) }
+            g.stroke(withAlpha(0xFFFFFF, (0xA0 * e).toInt()), 2f * d); cv.drawCircle(px, py, rr, p)
             for (k in 0 until 6) {
                 val fr = (time * 0.25f + k / 6f + t.phase) % 1f
                 val ang = time * 0.7f + k * 1.047f + t.phase
                 val rad = rr * (0.25f + 0.55f * fr)
-                g.fill(withAlpha(0xFFFFFFFF.toInt(), (230 * (1f - fr * 0.6f)).toInt()))
+                g.fill(withAlpha(0xFFFFFF, (230 * e * (1f - fr * 0.6f)).toInt()))
                 cv.drawCircle(px + cos(ang) * rad, py + sin(ang) * rad, (4.5f - 2f * fr) * d, p)
             }
         }
@@ -312,24 +319,82 @@ fun drawWorld(cv: Canvas, g: Gfx, world: World, collected: Set<Long>, camX: Floa
     }
 }
 
+/** 上昇気流の上にできる積雲と、速度感を出す手前の薄い雲。機体の上に重ねる。 */
+fun drawClouds(cv: Canvas, g: Gfx, world: World, camX: Float, camY: Float, gx: Float, gy: Float, ppm: Float, W: Float, H: Float, time: Float, d: Float) {
+    val x0 = camX - gx / ppm
+    val x1 = camX + (W - gx) / ppm
+    val y0 = camY - gy / ppm
+    val y1 = camY + (H - gy) / ppm
+    val wx = world.windX
+    val wy = world.windY
+    world.forCells(x0 - 900f, y0 - 900f, x1 + 900f, y1 + 900f) { c ->
+        for (t in c.thermals) {
+            t.update(time, wx, wy)
+            if (t.env < 0.3f) continue
+            val px = gx + (t.curX + wx * 4f - camX) * ppm
+            val py = gy + (t.curY + wy * 4f - camY) * ppm
+            val rr = t.r * ppm * 0.55f * t.env
+            if (px + rr * 2 < 0 || px - rr * 2 > W || py + rr * 2 < 0 || py - rr * 2 > H) continue
+            val a = ((t.env - 0.3f) / 0.7f).coerceIn(0f, 1f)
+            for (k in 0 until 7) {
+                val ang = Noise.hash(k, (t.x / 9f).toInt(), 51) * 6.28f
+                val rd = rr * 0.7f * Noise.hash(k, (t.y / 9f).toInt(), 52)
+                val cx = px + cos(ang) * rd
+                val cy = py + sin(ang) * rd
+                val pr = rr * (0.45f + 0.35f * Noise.hash(k, 3, 53))
+                g.fill(withAlpha(0x7C8AA0, (70 * a).toInt())); cv.drawCircle(cx + pr * 0.15f, cy + pr * 0.3f, pr, g.p)
+                g.fill(withAlpha(0xFFFFFF, (190 * a).toInt())); cv.drawCircle(cx, cy, pr * 0.92f, g.p)
+            }
+        }
+    }
+    // 手前の薄い雲。地面より速く流れて、速さが伝わる。
+    val wm = W / ppm * 1.4f
+    val hm = H / ppm * 1.4f
+    for (k in 0 until 9) {
+        val hx = Noise.hash(k, 1, 61)
+        val hy = Noise.hash(k, 2, 61)
+        val u = ((hx * wm - camX * 1.7f + time * wx * 0.5f) % wm + wm) % wm
+        val v = ((hy * hm - camY * 1.7f + time * wy * 0.5f) % hm + hm) % hm
+        val sx = u * ppm - W * 0.2f
+        val sy = v * ppm - H * 0.2f
+        val w = (70f + 90f * Noise.hash(k, 3, 61)) * d
+        g.fill(withAlpha(0xFFFFFF, 46))
+        rfOval(cv, g, sx, sy, w, w * 0.32f)
+        rfOval(cv, g, sx + w * 0.5f, sy - w * 0.08f, w * 0.6f, w * 0.26f)
+    }
+}
+
 fun rfOval(cv: Canvas, g: Gfx, cx: Float, cy: Float, rx: Float, ry: Float) {
     g.rf.set(cx - rx, cy - ry, cx + rx, cy + ry)
     cv.drawOval(g.rf, g.p)
 }
 
+/** 手入れされた芝生の発着場。スタート側は先端にウィンチ車が停まっている。 */
 private fun drawStrip(cv: Canvas, g: Gfx, world: World, pt: Pt, sx0: Float, sy0: Float, camX: Float, camY: Float, ppm: Float, d: Float, goal: Boolean = false) {
     val px = sx0 + (pt.x - camX) * ppm
     val py = sy0 + (pt.y - camY) * ppm
+    val hl = (if (goal) 260f else WINCH_DIST + 50f) * ppm
+    val hw = 48f * ppm
     cv.save()
     cv.translate(px, py)
     cv.rotate(world.def.dirDeg)
-    val hl = 190f * ppm
-    val hw = 30f * ppm
-    g.fill(0xFFEFDDA8.toInt()); cv.drawRect(-hw, -hl, hw, hl, g.p)
-    g.stroke(0xFFFFFFFF.toInt(), 2.5f * d)
-    cv.drawLine(-hw + 4f * d, -hl, -hw + 4f * d, hl, g.p)
-    cv.drawLine(hw - 4f * d, -hl, hw - 4f * d, hl, g.p)
-    for (k in -4..4) cv.drawLine(-hw * 0.4f, k * hl * 0.2f - hl * 0.05f, hw * 0.4f, k * hl * 0.2f - hl * 0.05f, g.p)
+    // 刈り込んだ芝: 縦縞
+    g.fill(0xFFA5DC6E.toInt()); cv.drawRect(-hw, -hl, hw, hl, g.p)
+    g.fill(0xFF95CF5E.toInt())
+    val bw = hw / 3f
+    cv.drawRect(-hw, -hl, -hw + bw, hl, g.p)
+    cv.drawRect(-bw, -hl, bw, hl, g.p)
+    cv.drawRect(hw - bw, -hl, hw, hl, g.p)
+    // 境界の白い目印
+    g.fill(0xFFFFFFFF.toInt())
+    val mk = 2.2f * ppm
+    var m = -hl
+    while (m <= hl + 1f) {
+        cv.drawRect(-hw - mk, m - mk, -hw + mk, m + mk, g.p)
+        cv.drawRect(hw - mk, m - mk, hw + mk, m + mk, g.p)
+        m += 100f * ppm
+    }
+    if (!goal) drawWinchTruck(cv, g, 0f, -WINCH_DIST * ppm, ppm)
     cv.restore()
     // 着陸ゾーンの輪
     g.stroke(withAlpha(0xFFFFFFFF.toInt(), 150), 2.5f * d)
@@ -342,20 +407,35 @@ private fun drawStrip(cv: Canvas, g: Gfx, world: World, pt: Pt, sx0: Float, sy0:
     }
 }
 
-fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank: Float, sc: Float, color: Int, shadow: Boolean = false, spec: GliderSpec = GLIDERS[0]) {
+/** 上から見たウィンチ車。キャブが前(上)、後ろにドラムを積んだ荷台。 */
+private fun drawWinchTruck(cv: Canvas, g: Gfx, cx: Float, cy: Float, ppm: Float) {
+    val w = 13f * ppm
+    val len = 28f * ppm
+    g.fill(0x33000000); cv.drawRect(cx - w * 0.5f + 2f * ppm, cy - len * 0.5f + 2f * ppm, cx + w * 0.5f + 2f * ppm, cy + len * 0.5f + 2f * ppm, g.p)
+    g.fill(0xFFE9ECEF.toInt()); cv.drawRect(cx - w * 0.5f, cy - len * 0.5f, cx + w * 0.5f, cy + len * 0.5f, g.p)
+    g.fill(0xFFD0453A.toInt()); cv.drawRect(cx - w * 0.5f, cy - len * 0.5f, cx + w * 0.5f, cy - len * 0.18f, g.p)
+    g.fill(0xFF2A3350.toInt()); cv.drawRect(cx - w * 0.4f, cy - len * 0.42f, cx + w * 0.4f, cy - len * 0.3f, g.p)
+    g.fill(0xFF4A5058.toInt()); cv.drawCircle(cx, cy + len * 0.18f, w * 0.34f, g.p)
+    g.fill(0xFF8A9098.toInt()); cv.drawCircle(cx, cy + len * 0.18f, w * 0.18f, g.p)
+    g.fill(0xFFFFA52E.toInt()); cv.drawCircle(cx, cy - len * 0.22f, w * 0.1f, g.p)
+}
+
+fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank: Float, sc: Float, color: Int, shadow: Boolean = false, spec: GliderSpec = GLIDERS[0], brake: Float = 0f) {
     cv.save()
     cv.translate(cx, cy)
     cv.rotate(Math.toDegrees(headingRad.toDouble()).toFloat())
     val p = g.p
-    val span = 36f * sc * spec.span * (0.42f + 0.58f * cos(bank))
-    val tilt = sin(bank) * 5f * sc
+    val span = 36f * sc * spec.span * (0.3f + 0.7f * cos(bank))
+    val tilt = sin(bank) * 11f * sc
     val wingC = if (shadow) 0x00000000 else 0xFFE6EAEE.toInt()
     val wingT = if (shadow) 0 else color
     val sh = if (shadow) 0x30000000 else 0
     fun wing(xa: Float, xb: Float, ya: Float, yb: Float, chord: Float, col: Int) {
         g.path.reset()
         g.path.moveTo(xa, ya - chord); g.path.lineTo(xb, yb - chord * 0.7f); g.path.lineTo(xb, yb + chord * 0.7f); g.path.lineTo(xa, ya + chord); g.path.close()
-        g.fill(if (shadow) sh else col)
+        // 下がった翼は暗く、上がった翼は明るく。
+        val side = if (xa + xb < 0f) -1f else 1f
+        g.fill(if (shadow) sh else mul(col, (1f - side * 0.55f * sin(bank)).coerceIn(0.6f, 1.35f)))
         cv.drawPath(g.path, p)
     }
     // 翼(左右) 内側はグレー、先端は機体色。バンク側の翼は少し下がって見える。
@@ -366,13 +446,51 @@ fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank
     wing(0f, span * 0.45f, -3f * sc, yr * 0.4f, chord, 0xFFF4F6F8.toInt())
     wing(-span, -span * 0.45f, yl, yl * 0.4f, chord * spec.taper, mul(wingT, 0.85f))
     wing(span * 0.45f, span, yr * 0.4f, yr, chord * spec.taper, wingT)
-    // 胴体
-    g.fill(if (shadow) sh else 0xFFB9C0C7.toInt())
-    g.rf.set(-1.8f * sc, -15f * sc * spec.body, 1.8f * sc, 22f * sc * spec.body)
-    cv.drawRoundRect(g.rf, 2f * sc, 2f * sc, p)
+    if (brake > 0.05f && !shadow) {
+        // 開いたスポイラー板(翼の上面)
+        g.fill(0xFF3C434B.toInt())
+        for (sgn in intArrayOf(-1, 1)) {
+            val x0 = sgn * span * 0.2f
+            val x1 = sgn * span * 0.42f
+            cv.drawRect(min(x0, x1), -3f * sc - chord * 0.2f, max(x0, x1), -3f * sc - chord * 0.2f + chord * (0.15f + 0.6f * brake), p)
+        }
+    }
+    val tipR = chord * spec.taper * 0.7f
+    if (spec.elliptic) {
+        // 楕円翼: 翼端を丸める
+        g.fill(if (shadow) sh else mul(wingT, 0.85f)); rfOval(cv, g, -span, yl, tipR * 0.9f, tipR)
+        g.fill(if (shadow) sh else wingT); rfOval(cv, g, span, yr, tipR * 0.9f, tipR)
+    }
+    if (spec.winglet) {
+        g.fill(if (shadow) sh else 0xFFF4F6F8.toInt())
+        for ((sgn, yy) in listOf(-1 to yl, 1 to yr)) {
+            g.path.reset()
+            g.path.moveTo(sgn * span, yy - tipR); g.path.lineTo(sgn * (span + 1.6f * sc), yy - tipR * 1.9f)
+            g.path.lineTo(sgn * (span + 1.0f * sc), yy + tipR * 0.4f); g.path.close()
+            cv.drawPath(g.path, p)
+        }
+    }
+    if (spec.strut && !shadow) {
+        g.stroke(0xFF6B7078.toInt(), 0.9f * sc)
+        for (sgn in intArrayOf(-1, 1)) {
+            cv.drawLine(sgn * 1.8f * sc, -2f * sc, sgn * span * 0.55f, -3f * sc, p)
+            cv.drawLine(sgn * 1.8f * sc, 2f * sc, sgn * span * 0.55f, -3f * sc, p)
+        }
+    }
+    // 胴体: 前が太く、後ろは細い尾部
+    val bodyCol = if (shadow) sh else 0xFFB9C0C7.toInt()
+    val noseL = -15f * sc * spec.body
+    val tailL = 22f * sc * spec.body
+    val pod = if (spec.seats == 2) 2.3f else 1.8f
+    g.fill(bodyCol)
+    g.rf.set(-pod * sc, noseL, pod * sc, 6f * sc)
+    cv.drawRoundRect(g.rf, 2.4f * sc, 2.4f * sc, p)
+    g.rf.set(-pod * spec.boom * sc, 3f * sc, pod * spec.boom * sc, tailL)
+    cv.drawRoundRect(g.rf, 1.2f * sc, 1.2f * sc, p)
     if (!shadow) {
         g.fill(0xFF2A3350.toInt())
-        g.rf.set(-2.4f * sc, -13f * sc, 2.4f * sc, -5f * sc)
+        val cl = if (spec.seats == 2) -1f else -5f
+        g.rf.set(-pod * 1.2f * sc * 0.9f, -13f * sc, pod * 1.2f * sc * 0.9f, cl * sc)
         cv.drawOval(g.rf, p)
     }
     // 尾翼
@@ -412,18 +530,62 @@ fun drawFlightFrame(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, 
                 gx + (sim.trailX[i + 1] - sim.x) * ppm, gy + (sim.trailY[i + 1] - sim.y) * ppm, p)
         }
     }
-    // ウィンチのロープ
+    // ウィンチのワイヤー: 車のドラムから機体まで。離脱後は少しのあいだ垂れて消える。
+    val wp = world.winchPos
+    val wdx = sin(world.dirRad)
+    val wdy = -cos(world.dirRad)
+    val rx = gx + (wp.x - wdx * 13f - sim.x) * ppm
+    val ry = gy + (wp.y - wdy * 13f - sim.y) * ppm
     if (sim.phase == Phase.WINCH) {
-        g.stroke(0xFF4A3A2A.toInt(), 1.8f * d)
-        cv.drawLine(gx, gy, gx + (world.start.x - sim.x) * ppm, gy + (world.start.y - sim.y) * ppm, p)
+        val slack = (1f - sim.t / 1.5f).coerceIn(0f, 1f) * 14f * d
+        g.stroke(0xFF30343A.toInt(), 2.2f * d)
+        g.path.reset(); g.path.moveTo(gx, gy)
+        g.path.quadTo((gx + rx) / 2f + slack, (gy + ry) / 2f, rx, ry)
+        cv.drawPath(g.path, p)
+        g.stroke(0x88FFFFFF.toInt(), 0.9f * d)
+        cv.drawPath(g.path, p)
+    } else if (sim.phase == Phase.FLY && sim.t - sim.releaseT < 1.6f) {
+        val f = ((sim.t - sim.releaseT) / 1.6f).coerceIn(0f, 1f)
+        val ex = gx + (rx - gx) * 0.45f * (1f - f * 0.4f)
+        val ey = gy + (ry - gy) * 0.45f * (1f - f * 0.4f)
+        g.stroke(withAlpha(0x30343A, (255 * (1f - f)).toInt()), 2f * d)
+        g.path.reset(); g.path.moveTo(gx, gy)
+        g.path.quadTo((gx + ex) / 2f + 18f * d * f, (gy + ey) / 2f + 10f * d * f, ex, ey)
+        cv.drawPath(g.path, p)
     }
     // 影と機体
     val agl = sim.agl
     val off = min(agl * 0.06f, 26f) * d
-    drawGlider(cv, g, gx + off, gy + off * 1.2f, sim.heading, sim.bank, d * 1.55f, 0, shadow = true, spec = sim.glider)
-    drawGlider(cv, g, gx, gy, sim.heading, sim.bank, d * 1.55f, sim.glider.color, spec = sim.glider)
+    drawGlider(cv, g, gx + off, gy + off * 1.2f, sim.heading, sim.bank, d * 1.55f, 0, shadow = true, spec = sim.glider, brake = sim.brakeAmt)
+    drawGlider(cv, g, gx, gy, sim.heading, sim.bank, d * 1.55f, sim.glider.color, spec = sim.glider, brake = sim.brakeAmt)
 
+    drawClouds(cv, g, world, sim.x, sim.y, gx, gy, ppm, W, H, sim.t, d)
+    if (sim.phase == Phase.FLY) drawBankDial(cv, g, gx, gy - 96f * d, sim.bank, sim.glider.maxBankDeg, d)
     drawHud(cv, g, sim, input, lay, hint, paused)
+}
+
+/** 機体の上に出す傾きの目盛り。針が傾いた向きに振れ、角度も数字で出す。 */
+private fun drawBankDial(cv: Canvas, g: Gfx, cx: Float, cy: Float, bank: Float, maxDeg: Float, d: Float) {
+    val r = 38f * d
+    val deg = Math.toDegrees(bank.toDouble()).toFloat()
+    g.rf.set(cx - r, cy - r, cx + r, cy + r)
+    g.stroke(0x66FFFFFF, 5f * d)
+    cv.drawArc(g.rf, 180f, 180f, false, g.p)
+    // 使える範囲(最大バンク)を色つきで
+    g.stroke(0xCCFFFFFF.toInt(), 5f * d)
+    cv.drawArc(g.rf, 270f - maxDeg, maxDeg * 2f, false, g.p)
+    for (k in -2..2) {
+        val a = Math.toRadians((k * 30f).toDouble()).toFloat()
+        g.stroke(0xFFFFFFFF.toInt(), 2f * d)
+        cv.drawLine(cx + sin(a) * (r - 7f * d), cy - cos(a) * (r - 7f * d), cx + sin(a) * (r + 7f * d), cy - cos(a) * (r + 7f * d), g.p)
+    }
+    val col = if (abs(deg) > maxDeg * 0.9f) 0xFFFFB347.toInt() else 0xFFFFFFFF.toInt()
+    g.stroke(0xAA000000.toInt(), 6f * d)
+    cv.drawLine(cx, cy, cx + sin(bank) * (r - 2f * d), cy - cos(bank) * (r - 2f * d), g.p)
+    g.stroke(col, 3.5f * d)
+    cv.drawLine(cx, cy, cx + sin(bank) * (r - 2f * d), cy - cos(bank) * (r - 2f * d), g.p)
+    g.fill(col); cv.drawCircle(cx, cy, 4f * d, g.p)
+    g.text(cv, "${abs(deg).roundToInt()}°", cx, cy + 28f * d, 22f * d, col, outline = 0xAA000000.toInt())
 }
 
 private fun pointer(cv: Canvas, g: Gfx, lay: HudLayout, sim: Sim, tx: Float, ty: Float, color: Int, label: String) {
@@ -586,9 +748,24 @@ fun drawHud(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, hint: St
         val lab = if (abs(input.pitch - 0.25f) < 0.04f) tr("最良", "Best") else if (input.pitch > 0.25f) tr("速い", "Fast") else tr("遅い", "Slow")
         g.text(cv, lab, r.centerX(), r.bottom - 7f * d, 10f * d, 0xCCFFFFFF.toInt())
     }
+    // スポイラー(ブレーキ)ボタン
+    if (sim.phase == Phase.FLY) {
+        val on = input.brake
+        g.fill(if (on) 0xFFE0892A.toInt() else 0xB0262B30.toInt()); cv.drawCircle(lay.brakeCx, lay.brakeCy, lay.brakeR, p)
+        g.stroke(0xFFFFFFFF.toInt(), 3f * d)
+        for (k in -1..1) cv.drawLine(lay.brakeCx - 13f * d, lay.brakeCy - 8f * d + k * 7f * d, lay.brakeCx + 13f * d, lay.brakeCy - 8f * d + k * 7f * d, p)
+        g.text(cv, tr("ブレーキ", "BRAKE"), lay.brakeCx, lay.brakeCy + 20f * d, 10f * d, 0xFFFFFFFF.toInt())
+    }
     // バンク操作
     run {
         val r = lay.pill
+        if (sim.phase == Phase.WINCH) {
+            // 曳航中は傾け操作の代わりに離脱ボタン
+            g.rrect(cv, r.left, r.top + 4f * d, r.right, r.bottom, 26f * d, 0xFFB5601A.toInt())
+            g.rrect(cv, r.left, r.top, r.right, r.bottom - 4f * d, 26f * d, 0xFFE0892A.toInt())
+            g.text(cv, tr("離脱(ワイヤーを外す)", "RELEASE cable"), r.centerX(), r.centerY() + 2f * d, 20f * d, 0xFFFFFFFF.toInt())
+            return@run
+        }
         g.rrect(cv, r.left, r.top, r.right, r.bottom, 26f * d, 0x66FFFFFF)
         val kn = 22f * d
         val lx = r.left + 8f * d + kn
@@ -637,15 +814,27 @@ fun drawHud(cv: Canvas, g: Gfx, sim: Sim, input: Input, lay: HudLayout, hint: St
 
     // メッセージ
     if (sim.phase == Phase.WINCH) {
-        g.text(cv, tr("ウィンチで上昇中…", "Winch launch…"), W / 2f, lay.topY + 130f * d, 20f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
+        g.text(cv, tr("ウィンチで上昇中…", "Winch launch…"), W / 2f, lay.topY + 182f * d, 20f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
+        val vr = sim.v / sim.glider.vBest
+        val (msg, col) = when {
+            vr > 1.55f -> tr("速すぎ! ピッチを下げて", "Too fast! Lower the pitch") to 0xFFFF6A5A.toInt()
+            vr < 0.95f && sim.t > 2f -> tr("遅い! ピッチを上げて", "Too slow! Raise the pitch") to 0xFFFF6A5A.toInt()
+            def.id == 1 -> tr("好きな高さで「離脱」を押そう", "Tap RELEASE at a good height") to 0xFFFFFFFF.toInt()
+            else -> "" to 0
+        }
+        if (msg.isNotEmpty()) g.text(cv, msg, W / 2f, lay.topY + 210f * d, 16f * d, col, outline = 0xCC2A2F33.toInt())
+    } else if (sim.t < sim.noteUntil && sim.note.isNotEmpty()) {
+        g.text(cv, sim.note, W / 2f, lay.topY + 182f * d, 22f * d, if (sim.noteBad) 0xFFFF6A5A.toInt() else 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
     } else if (sim.cpFlash > 0f) {
-        g.text(cv, "CHECKPOINT!", W / 2f, lay.topY + 130f * d, 26f * d, 0xFFFFD84A.toInt(), outline = 0xCC2A2F33.toInt())
+        g.text(cv, "CHECKPOINT!", W / 2f, lay.topY + 182f * d, 26f * d, 0xFFFFD84A.toInt(), outline = 0xCC2A2F33.toInt())
     } else if (hint == null && !def.free && def.id == 1 && sim.flyTime in 20f..45f) {
         g.text(cv, tr("左のバーが赤い印より上なら、ゴールに届く", "If the bar is above the red mark, you can reach the goal"), W / 2f, lay.ldPanel.top - 14f * d, 15f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
+    } else if (def.id <= 3 && !def.free && sim.phase == Phase.FLY && sim.agl > 350f && hypot(sim.x - world.goal.x, sim.y - world.goal.y) < 1300f) {
+        g.text(cv, tr("高すぎたら「ブレーキ」を押して降下", "Too high? Hold BRAKE to descend"), W / 2f, lay.ldPanel.top - 14f * d, 16f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
     } else if (hint != null) {
         g.text(cv, hint, W / 2f, lay.ldPanel.top - 14f * d, 16f * d, 0xFFFFFFFF.toInt(), outline = 0xCC2A2F33.toInt())
     }
     if (flying && sim.phase == Phase.FLY && sim.agl < 90f && sim.vz < -0.3f) {
-        if ((sim.t * 3f).toInt() % 2 == 0) g.text(cv, tr("高度が低い!", "LOW ALTITUDE!"), W / 2f, lay.topY + 160f * d, 20f * d, 0xFFFF6A5A.toInt(), outline = 0xCC2A2F33.toInt())
+        if ((sim.t * 3f).toInt() % 2 == 0) g.text(cv, tr("高度が低い!", "LOW ALTITUDE!"), W / 2f, lay.topY + 210f * d, 20f * d, 0xFFFF6A5A.toInt(), outline = 0xCC2A2F33.toInt())
     }
 }

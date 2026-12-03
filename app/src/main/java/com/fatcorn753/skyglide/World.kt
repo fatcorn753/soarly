@@ -2,7 +2,30 @@ package com.fatcorn753.skyglide
 
 import kotlin.math.*
 
-class Thermal(val x: Float, val y: Float, val r: Float, val s: Float, val phase: Float)
+/**
+ * 上昇気流。x,y は生まれる場所の目安。時間とともに風下へ流れ、寿命が来ると消えて、
+ * 別の場所に生まれ直す。[update] を呼ぶと curX/curY/env が時刻 t のものになる。
+ */
+class Thermal(val x: Float, val y: Float, val r: Float, val s: Float, val phase: Float) {
+    val life = 150f + 25f * phase
+    private val off = phase / 6.28f * life
+    @JvmField var curX = x
+    @JvmField var curY = y
+    /** 0..1。生まれて強くなり、しばらく保って、弱まって消える。 */
+    @JvmField var env = 1f
+
+    fun update(t: Float, wx: Float, wy: Float) {
+        val a = t + off
+        val cyc = floor(a / life).toInt()
+        val age = a - cyc * life
+        val f = age / life
+        val jx = (Noise.hash(cyc, (x / 10f).toInt(), 41) - 0.5f) * 400f
+        val jy = (Noise.hash(cyc, (y / 10f).toInt(), 42) - 0.5f) * 400f
+        curX = x + jx + wx * 0.2f * age
+        curY = y + jy + wy * 0.2f * age
+        env = smooth(0f, 0.2f, f) * (1f - smooth(0.72f, 1f, f))
+    }
+}
 class Zone(val x: Float, val y: Float, val r: Float, val s: Float, val rain: Boolean)
 class Coin(val id: Long, val x: Float, val y: Float)
 class Cell(val thermals: List<Thermal>, val zones: List<Zone>, val coins: List<Coin>)
@@ -10,6 +33,7 @@ class Cell(val thermals: List<Thermal>, val zones: List<Zone>, val coins: List<C
 class Pt(val x: Float, val y: Float)
 
 const val CELL = 1000f
+const val WINCH_DIST = 400f
 
 /**
  * ステージの世界。地形・上昇気流・コインはすべてセル単位のハッシュで決まるので、
@@ -27,6 +51,9 @@ class World(val def: StageDef) {
     /** ルート上の点。[0] がスタート、最後がゴール。 */
     val route: List<Pt>
     val start: Pt get() = route.first()
+
+    /** ウィンチ車の位置。スタートから進行方向へ [WINCH_DIST] 先の芝の端。 */
+    val winchPos: Pt get() = Pt(start.x + sin(dirRad) * WINCH_DIST, start.y - cos(dirRad) * WINCH_DIST)
     val goal: Pt get() = route.last()
 
     /** 通過が必要なチェックポイント(ゴールは含まない)。 */
@@ -171,12 +198,13 @@ class World(val def: StageDef) {
         for (cy in ccy - 1..ccy + 1) for (cx in ccx - 1..ccx + 1) {
             val c = cell(cx, cy)
             for (th in c.thermals) {
-                val dx = x - th.x
-                val dy = y - th.y
+                th.update(t, windX, windY)
+                val dx = x - th.curX
+                val dy = y - th.curY
                 val d2 = dx * dx + dy * dy
                 if (d2 < th.r * th.r) {
                     val q = 1f - d2 / (th.r * th.r)
-                    v += th.s * q * (0.88f + 0.12f * sin(t * 0.3f + th.phase)) * fadeLow * fadeTop
+                    v += th.s * th.env * q * (0.88f + 0.12f * sin(t * 0.3f + th.phase)) * fadeLow * fadeTop
                 }
             }
             for (z in c.zones) {
