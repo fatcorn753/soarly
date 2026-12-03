@@ -48,6 +48,9 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
     var note = ""              // 画面に出す知らせ
     var noteUntil = 0f
     var noteBad = false
+    private var bankVel = 0f
+    private var turnRate = 0f
+    private var lastAir = 0f
     private var stallT = 0f
     private var gotSpeed = false
     private var overT = 0f
@@ -140,24 +143,44 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
         // 速度: 0..1 のピッチを v/vBest = 0.7..1.9 に対応づける。
         val xr = 0.7f + 1.2f * inp.pitch
         val targetV = glider.vBest * xr
-        v += (targetV - v) * min(1f, 0.9f * dt)
-        // バンク
-        val tgtBank = if (demo) Math.toRadians(24.0).toFloat() else inp.bank * Math.toRadians(glider.maxBankDeg.toDouble()).toFloat()
-        val rate = Math.toRadians(glider.bankRateDeg.toDouble()).toFloat()
-        val db = tgtBank - bank
-        bank += db.coerceIn(-rate * dt, rate * dt)
-        heading += G * tan(bank) / max(v, 8f) * dt
+        val vPrev = v
+        v += (targetV - v) * min(1f, 1.0f * dt)
+        val dvdt = (v - vPrev) / dt
+        // バンク: ばね-ダンパの 2 次系。操作の開始と終わりがなめらかで、速度が低いほど舵の効きが鈍い。
+        val maxBank = Math.toRadians(glider.maxBankDeg.toDouble()).toFloat()
+        val tgtBank = if (demo) Math.toRadians(24.0).toFloat() else inp.bank * maxBank
+        val eff = (v / glider.vBest).coerceIn(0.6f, 1.4f)
+        val maxRate = Math.toRadians(glider.bankRateDeg.toDouble()).toFloat() * eff
+        // 乱れた空気(上昇気流の縁など)で機体が軽く揺れる
+        val turb = 0.08f + 0.16f * min(abs(lastAir), 4f)
+        val gust = (Noise.value(x * 0.012f, t * 1.6f, 101) - 0.5f) * 2f * turb * 0.6f
+        val acc = (tgtBank - bank) * (26f * eff) - bankVel * 8f + gust
+        bankVel = (bankVel + acc * dt).coerceIn(-maxRate, maxRate)
+        bank = (bank + bankVel * dt).coerceIn(-maxBank * 1.05f, maxBank * 1.05f)
+        // 旋回率は少し遅れて追従する
+        turnRate += (G * tan(bank) / max(v, 8f) - turnRate) * min(1f, 4f * dt)
+        heading += turnRate * dt
         // 沈下率(放物線の極曲線。xr=1 で最良 L/D)
         val xs = v / glider.vBest
         val sBest = glider.vBest / glider.ldMax
         var sink = sBest * (0.5f * xs * xs * xs + 0.5f / xs)
+        // 低速域(失速に近い)では急に沈む
+        if (xs < 0.78f) sink *= 1f + 60f * (0.78f - xs) * (0.78f - xs)
+        // 地面効果: 翼幅ほどの高さまで下がると沈下が弱まる
+        val agl0 = alt - ground
+        if (agl0 < glider.spanM) sink *= lerp(0.75f, 1f, clamp01(agl0 / glider.spanM))
         val cb = cos(bank)
-        sink *= 1f / (cb * sqrt(cb))
+        sink *= 1f / cb
         // スポイラー: 抵抗が増えて沈下率が上がる(滑空比は 4 割ほどに落ちる)。
         brakeAmt += ((if (inp.brake && !demo) 1f else 0f) - brakeAmt) * min(1f, 3f * dt)
         sink *= 1f + 1.6f * brakeAmt
         val air = world.air(x, y, alt, ground, t)
-        vz = air - sink
+        lastAir = air
+        // 機首上げで速度を捨てると一時的に上昇する(運動エネルギー→位置エネルギー)
+        val zoomVz = -(v * dvdt / G) * 0.5f
+        // 縦速度には慣性がある。気流の出入りで急には変わらない。
+        val targetVz = air - sink + zoomVz
+        vz += ((targetVz - vz) * min(1f, dt / 0.35f)).coerceIn(-20f * dt, 20f * dt)
         if (demo) vz = 0f
         alt += vz * dt
         avgVz += (vz - avgVz) * min(1f, dt / 10f)
@@ -202,13 +225,13 @@ class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false, c
                 cpFlash = 2.5f
             }
         }
-        if (alt > world.cloudBase) alt = world.cloudBase
+        if (alt > world.cloudBase) { alt = world.cloudBase; if (vz > 0f) vz = 0f }
         if (alt <= ground) land()
     }
 
     private fun endTow(broke: Boolean, msg: String, inp: Input) {
         phase = Phase.FLY
-        vz = 0f
+        vz = min(vz * 0.35f, 12f)   // 離脱の瞬間に急に止まらず、上昇の余韻を引き継ぐ
         releaseT = t
         cableBroke = broke
         note = msg
