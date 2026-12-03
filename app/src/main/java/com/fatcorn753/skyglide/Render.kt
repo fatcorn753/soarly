@@ -535,22 +535,45 @@ fun drawGlider(cv: Canvas, g: Gfx, cx: Float, cy: Float, headingRad: Float, bank
     if (!shadow) {
         g.fill(0xFF2A3350.toInt())
         val cl = if (spec.seats == 2) -1f else -5f
-        g.rf.set(-pod * 1.2f * sc * 0.9f, -13f * sc, pod * 1.2f * sc * 0.9f, cl * sc)
+        // キャノピーは翼面より上にあるので、傾けると傾けた側へずれて、少し細く見える
+        val cs = sin(bank) * 3.2f * sc
+        val cw = pod * 1.08f * sc * (0.75f + 0.25f * cos(bank))
+        g.rf.set(cs - cw, -13f * sc, cs + cw, cl * sc)
         cv.drawOval(g.rf, p)
     }
-    // 尾翼
+    // 尾翼: 垂直尾翼は傾けた側へ倒れて見え、水平尾翼は翼と同じく細くなる(T 尾翼は垂直尾翼の先に乗る)
     val tb = 22f * sc * spec.body
-    g.fill(if (shadow) sh else 0xFFD5DADF.toInt())
+    val sb = sin(bank)
+    val cbk = 0.3f + 0.7f * cos(bank)
+    val fx = sb * 7f * sc
+    val finCol = if (shadow) sh else 0xFFC4CAD0.toInt()
+    val tailCol = if (shadow) sh else 0xFFD5DADF.toInt()
+    fun tailplane(half: Float, y0: Float, y1: Float, shift: Float) {
+        val dy = sb * 1.4f * sc
+        g.fill(tailCol)
+        g.path.reset()
+        g.path.moveTo(shift - half * cbk, y0 - dy); g.path.lineTo(shift + half * cbk, y0 + dy)
+        g.path.lineTo(shift + half * cbk, y1 + dy); g.path.lineTo(shift - half * cbk, y1 - dy); g.path.close()
+        cv.drawPath(g.path, p)
+    }
+    if (kotlin.math.abs(fx) > 0.2f * sc) {
+        g.fill(finCol)
+        g.path.reset()
+        g.path.moveTo(0f, tb - 6f * sc); g.path.lineTo(0f, tb - 0.5f * sc)
+        g.path.lineTo(fx, tb - 1.2f * sc); g.path.lineTo(fx, tb - 4.6f * sc); g.path.close()
+        cv.drawPath(g.path, p)
+    }
     when (spec.tail) {
-        1 -> { cv.drawRect(-12f * sc, tb - 4f * sc, 12f * sc, tb - 0.5f * sc, p) }
+        1 -> tailplane(12f * sc, tb - 4f * sc, tb - 0.5f * sc, fx)
         2 -> {
             for (sgn in intArrayOf(-1, 1)) {
+                g.fill(tailCol)
                 g.path.reset()
-                g.path.moveTo(0f, tb - 6f * sc); g.path.lineTo(sgn * 9f * sc, tb + 1f * sc); g.path.lineTo(sgn * 9f * sc, tb + 3.5f * sc); g.path.lineTo(0f, tb - 1f * sc); g.path.close()
+                g.path.moveTo(0f, tb - 6f * sc); g.path.lineTo(sgn * 9f * sc * cbk, tb + 1f * sc); g.path.lineTo(sgn * 9f * sc * cbk, tb + 3.5f * sc); g.path.lineTo(0f, tb - 1f * sc); g.path.close()
                 cv.drawPath(g.path, p)
             }
         }
-        else -> cv.drawRect(-9f * sc, tb - 4f * sc, 9f * sc, tb - 0.5f * sc, p)
+        else -> tailplane(9f * sc, tb - 4f * sc, tb - 0.5f * sc, 0f)
     }
     cv.restore()
 }
