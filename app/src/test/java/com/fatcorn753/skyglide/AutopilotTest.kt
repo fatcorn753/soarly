@@ -1,0 +1,71 @@
+package com.fatcorn753.skyglide
+
+import org.junit.Test
+import kotlin.math.*
+
+/** 簡単な自動操縦で各ステージが現実的にクリアできるか調べる。 */
+class AutopilotTest {
+    private fun fly(stage: StageDef, g: GliderSpec, @Suppress("UNUSED_PARAMETER") circleThresh: Float): String {
+        val w = World(stage)
+        val sim = Sim(w, g)
+        val inp = Input()
+        var circling = false
+        var ct = 0f
+        var lowMode = false
+        var used: Thermal? = null
+        var steps = 0
+        while (!sim.done && steps < 200000) {
+            steps++
+            if (sim.phase == Phase.FLY) {
+                val tgt = sim.target()
+                fun steer(tx: Float, ty: Float): Float {
+                    val want = atan2(tx - sim.x, -(ty - sim.y))
+                    var diff = want - sim.heading
+                    while (diff > PI) diff -= (2 * PI).toFloat()
+                    while (diff < -PI) diff += (2 * PI).toFloat()
+                    return (diff * 2f).coerceIn(-1f, 1f)
+                }
+                val need = sim.requiredLd()
+                if (need < g.ldMax * 0.55f) lowMode = false else if (sim.agl < 450f) lowMode = true else if (sim.agl > 1000f) lowMode = false
+                val low = lowMode
+                if (circling) {
+                    val u = used
+                    inp.bank = if (u != null && hypot(u.x - sim.x, u.y - sim.y) > u.r * 0.5f) steer(u.x, u.y) else 1f
+                    inp.pitch = 0.15f
+                    ct += 0.1f
+                    if (!low || sim.alt > w.cloudBase - 60f || (ct > 25f && sim.avgVz < 0.3f)) { circling = false }
+                } else if (low) {
+                    // 見える上昇気流のうち、近くて強いものへ向かう
+                    var best: Thermal? = null
+                    var bs = 1e9f
+                    w.forCells(sim.x - 1800f, sim.y - 1800f, sim.x + 1800f, sim.y + 1800f) { c ->
+                        for (t in c.thermals) {
+                            val d = hypot(t.x - sim.x, t.y - sim.y)
+                            val ahead = hypot(tgt.x - t.x, tgt.y - t.y) < hypot(tgt.x - sim.x, tgt.y - sim.y) + 800f
+                            val sc = d / t.s
+                            if (ahead && t.s > 3f && sc < bs && (used == null || hypot(used!!.x - t.x, used!!.y - t.y) > 300f)) { bs = sc; best = t }
+                        }
+                    }
+                    val b = best
+                    if (b != null) {
+                        inp.bank = steer(b.x, b.y)
+                        inp.pitch = 0.3f
+                        if (hypot(b.x - sim.x, b.y - sim.y) < b.r * 0.6f) { circling = true; ct = 0f; used = b }
+                    } else { inp.bank = steer(tgt.x, tgt.y); inp.pitch = 0.25f }
+                } else {
+                    inp.bank = steer(tgt.x, tgt.y)
+                    inp.pitch = 0.4f
+                }
+            }
+            sim.advance(0.1f, inp)
+        }
+        return "stage ${stage.id} ${stage.ja} ${g.en}: ${sim.phase} t=${(sim.flyTime).toInt()}s flown=${(sim.flown / 1000).roundToInt()}km/${stage.km} stars=${sim.stars()} remain=${sim.remaining().roundToInt()}m alt=${sim.agl.roundToInt()} ${sim.failReason}"
+    }
+
+    @Test
+    fun report() {
+        for (st in STAGES) {
+            for (gi in listOf(0, 4)) println(fly(st, GLIDERS[gi], 1.2f))
+        }
+    }
+}

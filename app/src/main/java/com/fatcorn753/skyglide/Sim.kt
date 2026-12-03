@@ -1,0 +1,205 @@
+package com.fatcorn753.skyglide
+
+import kotlin.math.*
+
+enum class Phase { WINCH, FLY, LANDED, FAILED }
+
+class Input {
+    @JvmField var bank = 0f      // -1 左 .. +1 右
+    @JvmField var pitch = 0.25f  // 0 遅い .. 1 速い(0.25 が最良滑空)
+    @JvmField var speedMul = 1
+}
+
+const val G = 9.8f
+const val WINCH_TIME = 8f
+const val WINCH_CLIMB = 62f
+const val GOAL_RADIUS = 300f
+const val CP_RADIUS = 300f
+
+class Sim(val world: World, val glider: GliderSpec, val demo: Boolean = false) {
+    var x = world.start.x
+    var y = world.start.y
+    var heading = world.dirRad
+    var bank = 0f
+    val groundStart = world.def.base + 2f
+    var alt = groundStart
+    var v = 0f
+    var vz = 0f
+    var avgVz = 0f
+    var t = 0f
+    var phase = Phase.WINCH
+    var failReason = ""
+    var coins = 0
+    var maxAlt = 0f
+    var flown = 0f
+    var nextCp = 0
+    var cpFlash = 0f
+    var ground = groundStart
+    var gsx = 0f
+    var gsy = 0f
+    val collected = HashSet<Long>()
+    var flyTime = 0f
+    var touchSink = 0f
+
+    // 軌跡(世界座標)。0.12 秒ごとに 1 点。
+    val trailX = FloatArray(60)
+    val trailY = FloatArray(60)
+    var trailN = 0
+    private var trailAcc = 0f
+
+    val done get() = phase == Phase.LANDED || phase == Phase.FAILED
+    val agl get() = alt - ground
+
+    init {
+        if (demo) {
+            phase = Phase.FLY
+            alt = groundStart + 650f
+            v = glider.vBest
+        }
+    }
+
+    fun advance(dt: Float, input: Input) {
+        var rem = dt
+        while (rem > 0f && !done) {
+            val h = min(rem, 0.05f)
+            step(h, input)
+            rem -= h
+        }
+    }
+
+    /** スタートから残りルートの長さ(m)。 */
+    fun remaining(): Float {
+        val r = world.route
+        if (r.size < 2) return hypot(x - world.goal.x, y - world.goal.y)
+        // 次のターゲットまで + それ以降の脚。
+        val idx = min(nextCp + 1, r.size - 1)
+        var d = hypot(x - r[idx].x, y - r[idx].y)
+        for (i in idx + 1 until r.size) d += hypot(r[i].x - r[i - 1].x, r[i].y - r[i - 1].y)
+        return d
+    }
+
+    fun target(): Pt = if (world.route.size < 2) world.start else world.route[min(nextCp + 1, world.route.size - 1)]
+
+    fun requiredLd(): Float {
+        val h = alt - (world.def.base + 2f)
+        return remaining() / max(h, 1f)
+    }
+
+    private fun step(dt: Float, inp: Input) {
+        t += dt
+        val wx = world.windX
+        val wy = world.windY
+        if (phase == Phase.WINCH) {
+            // ウィンチ曳航: 自動で上昇。操縦不可。
+            v = min(glider.vBest, v + 6f * dt)
+            alt += WINCH_CLIMB * dt * min(1f, t / 1.2f)
+            vz = WINCH_CLIMB
+            gsx = sin(heading) * v + wx
+            gsy = -cos(heading) * v + wy
+            x += gsx * dt
+            y += gsy * dt
+            ground = world.elev(x, y)
+            if (t >= WINCH_TIME) {
+                phase = Phase.FLY
+                vz = 0f
+            }
+            maxAlt = max(maxAlt, alt)
+            return
+        }
+        flyTime += dt
+        // 速度: 0..1 のピッチを v/vBest = 0.7..1.9 に対応づける。
+        val xr = 0.7f + 1.2f * inp.pitch
+        val targetV = glider.vBest * xr
+        v += (targetV - v) * min(1f, 0.9f * dt)
+        // バンク
+        val tgtBank = if (demo) Math.toRadians(24.0).toFloat() else inp.bank * Math.toRadians(glider.maxBankDeg.toDouble()).toFloat()
+        val rate = Math.toRadians(glider.bankRateDeg.toDouble()).toFloat()
+        val db = tgtBank - bank
+        bank += db.coerceIn(-rate * dt, rate * dt)
+        heading += G * tan(bank) / max(v, 8f) * dt
+        // 沈下率(放物線の極曲線。xr=1 で最良 L/D)
+        val xs = v / glider.vBest
+        val sBest = glider.vBest / glider.ldMax
+        var sink = sBest * (0.5f * xs * xs * xs + 0.5f / xs)
+        val cb = cos(bank)
+        sink *= 1f / (cb * sqrt(cb))
+        val air = world.air(x, y, alt, ground, t)
+        vz = air - sink
+        if (demo) vz = 0f
+        alt += vz * dt
+        avgVz += (vz - avgVz) * min(1f, dt / 10f)
+        gsx = sin(heading) * v + wx
+        gsy = -cos(heading) * v + wy
+        val nx = x + gsx * dt
+        val ny = y + gsy * dt
+        flown += hypot(nx - x, ny - y)
+        x = nx
+        y = ny
+        ground = world.elev(x, y)
+        maxAlt = max(maxAlt, alt)
+        if (cpFlash > 0f) cpFlash -= dt
+        if (demo) return
+
+        trailAcc += dt
+        if (trailAcc > 0.12f) {
+            trailAcc = 0f
+            if (trailN < trailX.size) trailN++
+            for (i in trailN - 1 downTo 1) {
+                trailX[i] = trailX[i - 1]; trailY[i] = trailY[i - 1]
+            }
+            trailX[0] = x; trailY[0] = y
+        }
+
+        // コイン
+        world.forCells(x - 40f, y - 40f, x + 40f, y + 40f) { c ->
+            for (co in c.coins) {
+                if (co.id !in collected && hypot(co.x - x, co.y - y) < 36f) {
+                    collected += co.id
+                    coins++
+                }
+            }
+        }
+        // チェックポイント
+        val r = world.route
+        if (r.size > 2 && nextCp < r.size - 2) {
+            val cp = r[nextCp + 1]
+            if (hypot(x - cp.x, y - cp.y) < CP_RADIUS) {
+                nextCp++
+                cpFlash = 2.5f
+            }
+        }
+        if (alt > world.cloudBase) alt = world.cloudBase
+        if (alt <= ground) land()
+    }
+
+    private fun land() {
+        alt = ground
+        touchSink = -vz
+        val inGoal = hypot(x - world.goal.x, y - world.goal.y) < GOAL_RADIUS
+        val allCp = world.checkpoints.isEmpty() || nextCp >= world.checkpoints.size
+        val water = world.isWater(ground)
+        when {
+            water -> { phase = Phase.FAILED; failReason = tr("水に落ちました", "You landed in the water") }
+            world.def.free && inGoal -> phase = Phase.LANDED
+            world.def.free -> { phase = Phase.FAILED; failReason = tr("不時着しました", "Outlanding") }
+            inGoal && allCp && touchSink < 9f -> phase = Phase.LANDED
+            inGoal && !allCp -> { phase = Phase.FAILED; failReason = tr("チェックポイントを通っていません", "You missed a checkpoint") }
+            inGoal -> { phase = Phase.FAILED; failReason = tr("着陸が激しすぎました", "Landing was too hard") }
+            else -> { phase = Phase.FAILED; failReason = tr("ゴールの手前で不時着しました", "You landed short of the goal") }
+        }
+    }
+
+    val ldNow: Float
+        get() {
+            val gs = hypot(gsx, gsy)
+            return if (vz >= -0.05f) Float.POSITIVE_INFINITY else gs / -vz
+        }
+
+    fun stars(): Int {
+        if (phase != Phase.LANDED || world.def.free) return 0
+        var s = 1
+        if (flyTime + WINCH_TIME <= world.def.parTime2) s++
+        if (flyTime + WINCH_TIME <= world.def.parTime3) s++
+        return s
+    }
+}
